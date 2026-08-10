@@ -21,4 +21,14 @@ public class Useradd extends shells.plugins.generic.Useradd {
     protected ShellcodeLoader getShellcodeLoader() {
         return (ShellcodeLoader) this.shellEntity.getFrame().getPlugin("ShellcodeLoader");
     }
+
+    protected ShellcodeLoader createLoader() {
+        try {
+            ShellcodeLoader loader = new shells.plugins.java.ShellcodeLoader();
+            loader.init(this.shellEntity);
+            return loader;
+        } catch (Throwable t) {
+            return null;
+        }
+    }
 }

@@ -36,8 +36,11 @@
 |------|------|
 | 多平台 WebShell 管理 | JSP / ASPX / PHP / ASP / ASP.NET Core：文件管理、命令执行、数据库操作、批量测试、导入导出 |
 | Shell 一键分享（CV 分享） | 选中 Shell 按 `Ctrl+C` 即复制 `gsl5://` 分享链接（URL / 密码 / 密钥 / 分组等 24 项配置全打包）；对方 `Ctrl+V` 或「目标 → 导入链接」一键导入，自动挂原分组 |
-| MCP 服务（AI 操控） | 内置 HTTP/SSE 服务，Claude Desktop / Claude Code / Codex 一键接入；Shell 管理、命令执行、文件操作等 70+ 工具，Bearer Token 鉴权 |
+| MCP 服务（AI 操控） | 内置 SSE + Streamable HTTP（`/mcp`）双端点，Claude Desktop / Claude Code / Codex 一键接入；Shell 管理、命令执行、文件操作、内网横向等 70+ 工具，Bearer Token 鉴权 |
 | MCP 插件工具 | `@McpTool` 注解机制，插件方法自动注册为 MCP 工具：提权（TH_TOOLS）、凭据抓取（Mimikatz）、杀软识别、OA 信息等 10 个工具，全部内存加载不落盘 |
+| MCP 通用插件驱动 / 异步任务 | `plugin_invoke` 反射驱动任意插件，无需逐个封装；`mcp_task_start` → `poll` / `cancel` 把扫描与长耗时操作转为后台任务 |
+| MCP 内网横向 | 以已控 shell 为跳板：情报采集 → 目标侧扫描 → 口令喷洒 → 多协议（SMB / WinRM / SSH / MSSQL / Redis）横向执行 → 工具投递，流量不出网 |
+| 自定义界面配色 | 「界面效果」顶级菜单：表格 / 选中 / 状态栏 / 日志 12 个色项取色器即改，恢复默认一键回退 |
 | 存活扫描 | 菜单「攻击 → 存活扫描」批量检测分组内 Shell 存活状态；另有批量连接测试 |
 | 客户端证书认证 | Shell 支持双向 TLS：客户端证书路径 + 证书密码，适配要求客户端证书的目标 |
 | 团队协作与审计 | 单机 SQLite / UNC 远程 SQLite / PostgreSQL 三数据源，全量操作审计 |
@@ -58,6 +61,10 @@
 - PHP 无 exec 环境命令执行（FastCGI 连本机 php-fpm，不依赖被禁函数）（3.1.8）
 - JDK 6–17 目标端全兼容（下发字节码统一 v50）（3.1.8）
 - 内存马 `tomcat.jar`（与 `spring.jar` 同款 agent 流程，自注入）（3.1.8.1）
+- MCP Streamable HTTP 端点 `/mcp` + `plugin_invoke` 通用插件驱动 + 异步任务（dev）
+- MCP 内网横向工具包：`net_recon` / `net_scan` / `cred_spray` / `pivot_exec` / `pivot_tool`，以已控 shell 为跳板（dev）
+- 界面自定义配色（12 个色项，取色器即改）+「界面效果」顶部一级菜单（dev）
+- PolicyProbe 插件：目标进程内探测 AppLocker / SRP / WDAC 策略（dev）
 
 **修复**：
 - PHP 混淆乱码、DisplayName 中文乱码（PHP/JSP/C# 连带修复，3.1.5）
@@ -66,6 +73,8 @@
 - 命令回显、Shell 加载遮罩竞态（3.1.2）
 - MCP 响应非法 JSON 打断 SSE 连接、`file_search` 丢失整个目录结果（3.1.8）
 - 数据库 UPDATE / DDL 报假失败（`Query OK` 被当错误抛出）（3.1.8）
+- C# 载荷在装有 SecurityManager 的目标上命令执行被拒（反射 `ProcessImpl.start` 绕过 `checkExec`）（dev）
+- MCP 新工具对空 `shellId` 抛 NPE 而非明确报错（dev）
 
 完整明细见 [更新日志](#更新日志)。
 
@@ -113,6 +122,16 @@ gsl/
 ---
 
 ## 更新日志
+
+### 未发布（dev 分支，2026-11-26）
+- **MCP：Streamable HTTP 端点 `/mcp`**：单端点 JSON-RPC，兼容新老所有 MCP 客户端；`initialize` 回显客户端 `protocolVersion`（新版客户端不再因固定旧版本号中断握手）、返回 `Mcp-Session-Id`、notification 返回 202、GET 开 SSE 流、DELETE 结束会话。原 `/sse` + `/message` 原样保留
+- **MCP：`plugin_invoke` 通用插件驱动**：反射实例化任意插件、设置输入字段、点击按钮、收集结果——所有未做 MCP 封装的插件（EvalCode / ExecuteAssembly / PortScan / EnumDatabaseConn / MemoryShell / BypassDisableFunctions 等）无需改插件即可被 AI 调用；另提供六个带干净 schema 的精选封装
+- **MCP：异步任务**：`mcp_task_start` → `mcp_task_poll` / `mcp_task_list` / `mcp_task_cancel`，扫描、长耗时插件不再阻塞对话
+- **MCP：内网横向工具包（以已控 shell 为跳板，流量不出网）**：`net_recon`（20 余项情报：网段/ARP/域控/Domain Admins/本机管理员/`cmdkey` 已存凭据/RDP 最近连接/WinRM/防火墙/杀软）→ `net_scan`（目标侧 TCP 扫描 + 服务指纹）→ `cred_spray`（SMB 口令喷洒，锁定感知）→ `pivot_exec`（smb / winrm / atexec / mssql / redis / ssh 多协议横向执行）→ `pivot_tool`（把 fscan 等工具投递到下一跳）。输出全部为结构化 YAML 并附 `_next` 建议
+- **界面：自定义配色**：「界面效果」面板新增「自定义配色」区——表格 / 选中行 / 状态栏 / 运行日志 共 12 个色项，点色块即开取色器，「恢复默认配色」一键回退；**默认外观与仓库原版完全一致**
+- **界面：「界面效果」独立为顶部一级菜单**，点击直达应用设置对应标签页
+- **C# 载荷：SecurityManager `checkExec` 绕过**：部分加固目标（如强智 OA 的 `InitServlet`）安装 SM 拒绝 `ProcessBuilder.start()`，而该检查不在底层 `ProcessImpl.start()` 里；现反射调用后者，失败时回退普通 `start()`（`payload.dll` 同步更新）
+- **新增 PolicyProbe 插件（C# 载荷）**：目标进程内读取 AppLocker / SRP / WDAC 策略并实测 cmd / powershell / cscript 等候选程序可执行性——命令执行报「管理员用策略规则限制了对…的访问」时用它定位哪些路径可用
 
 ### 3.1.8.1（2026-11-03）
 - **内存马模板**：移除必挂的 `agent.jar`（`agent.javax` 的 `{code}` 占位符无任何实现，生成必报「内存马模板 Java 编译失败」）；新增 `tomcat.jar`（与 `spring.jar` 同款 agent 流程——编译产物替换进预置 agent 资源、整包随机化，`premain` / `agentmain` 双挂载，Valve 自注入）
@@ -274,7 +293,8 @@ gsl/
 | `Useradd` | Java / C# / 通用 | 添加账号 |
 | `OaTools` | Java / C# | 金蝶 / 致远 / 泛微 / 用友 / Weblogic / vCenter 等专项代理 |
 | `ShellAvscan` | 通用 | 目标安全软件探测 |
-| `McpService` | 通用（应用级） | 内置 MCP HTTP/SSE 服务；全局菜单入口，支持 Claude / Codex 一键写配置 |
+| `McpService` | 通用（应用级） | 内置 MCP SSE + Streamable HTTP 服务；全局菜单入口，支持 Claude / Codex 一键写配置；含 `plugin_invoke` 通用驱动与内网横向工具包 |
+| `PolicyProbe` | C# | 目标进程内读取 AppLocker / SRP / WDAC 策略并实测候选程序可执行性（命令被策略拦截时定位用） |
 | NetCore 插件组 | .NET Core | RealCmd / PortScan / Zip / HttpProxy / EasySocks / EvalCode / ExecuteAssembly / ShellcodeLoader |
 
 ### 6. 现代化 UI 与审计
@@ -431,6 +451,20 @@ type = "sse"
 url = "http://127.0.0.1:9123/sse"
 ```
 
+### Streamable HTTP（推荐，新版客户端）
+单端点 `http://<host>:9123/mcp`，同时接受 `application/json` 与 `text/event-stream` 响应；Claude Code 等支持 `http` 类型的客户端可直接填：
+```json
+{
+  "mcpServers": {
+    "gsl5": {
+      "type": "http",
+      "url": "http://127.0.0.1:9123/mcp"
+    }
+  }
+}
+```
+鉴权与 `/sse` 相同（`Authorization: Bearer <token>`）。`/sse` 端点继续保留，老客户端无需改动。
+
 ### Encoding 自检
 连接 / 执行时自动处理远程控制台编码：
 1. 显式 `encoding` 参数 → 强制使用
@@ -476,6 +510,18 @@ url = "http://127.0.0.1:9123/sse"
 | **配置** | `config_read` / `config_write` | 读 / 写 `config.yaml` |
 | **MCP 管理** | `mcp_status` | 服务状态（绑定地址 / 可访问 URL） |
 | | `mcp_config` | 生成 / 写入 Claude 或 Codex 配置（`client`/`write`/`host`） |
+| **插件驱动** | `plugin_invoke` | 通用插件驱动：反射实例化任意插件、设字段、点按钮、收结果（覆盖所有无 MCP 封装的插件） |
+| | `plugin_evalcode` | 目标端执行 Java / PHP 代码 |
+| | `plugin_execassembly` | C# / NetCore 内存加载执行本地 .NET 程序集 |
+| | `plugin_portscan` / `plugin_enumdbconn` | 目标侧端口扫描 / 枚举应用数据库连接 |
+| | `plugin_memshell_inject` | 注入 Godzilla 内存马（会污染容器，谨慎） |
+| | `plugin_bypass_df` | PHP `disable_functions` 绕过（mem / env / fpm / amc） |
+| **内网横向** | `net_recon` | 经 shell 采集情报（网段 / ARP / 域 / 管理员 / 已存凭据 / RDP / 防火墙 / 杀软） |
+| | `net_scan` | 从 shell 主机发起扫描（TCP / 存活 + 服务指纹） |
+| | `cred_spray` | SMB 口令喷洒（锁定感知，返回有效凭据对） |
+| | `pivot_exec` | 横向执行：`smb` / `winrm` / `atexec` / `mssql` / `redis` / `ssh` |
+| | `pivot_tool` | 把本机工具（fscan 等）投递到目标并返回运行模板 |
+| **异步任务** | `mcp_task_start` / `mcp_task_poll` / `mcp_task_list` / `mcp_task_cancel` | 后台运行任意工具，立即返回 `taskId`；适合扫描与长耗时操作 |
 | **审计** | `oplog_query` | 查询团队操作日志 |
 
 > `shell_create` 的 `obfuscation` 参数默认 `default`（不启用增强）；传其它值会写入 `godMode` 设置，启用增强传输模式。C2 模板可通过 `c2profile_list` 查询，指定 `c2Profile` 参数可避免弹 UI 选择框。

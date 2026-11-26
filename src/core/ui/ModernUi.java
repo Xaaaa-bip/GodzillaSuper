@@ -35,8 +35,46 @@ public final class ModernUi {
 
     public static final Color ACCENT = new Color(0x3b82f6);
     public static final Color ACCENT_MUTED = new Color(0x60a5fa);
-    public static final Color STATUS_BAR_BG = new Color(0x1e293b);
-    public static final Color STATUS_BAR_FG = new Color(0xf8fafc);
+    /** 状态栏配色可由用户在「界面效果 → 自定义配色」里调整（见 {@link UiColors}）。 */
+    public static Color statusBarBackground() { return UiColors.STATUS_BAR_BG.get(); }
+    public static Color statusBarForeground() { return UiColors.STATUS_BAR_FG.get(); }
+
+    /**
+     * 用户可调色项（2026-11-26）。每项 = Db 键 + 仓库原版默认值；未设置时 get() 返回默认，
+     * 所以默认外观与 GitHub 仓库完全一致。所有取色点经这里取色，不再各自硬编码。
+     */
+    public enum UiColors {
+        TABLE_BACKGROUND("ui-color-tableBg", 0xffffff),
+        TABLE_ALT_ROW("ui-color-tableAlt", 0xf8fafc),
+        TABLE_GRID("ui-color-tableGrid", 0xd4d4d8),
+        SELECTION_BG("ui-color-selBg", 0x3b82f6),
+        SELECTION_FG("ui-color-selFg", 0xffffff),
+        SELECTION_INACTIVE_BG("ui-color-selIBg", 0x94a3b8),
+        SELECTION_INACTIVE_FG("ui-color-selIFg", 0xffffff),
+        STATUS_BAR_BG("ui-color-statusBg", 0x1e293b),
+        STATUS_BAR_FG("ui-color-statusFg", 0xf8fafc),
+        LOG_BG("ui-color-logBg", 0x111317),
+        LOG_FG("ui-color-logFg", 0xe4e4e7),
+        LOG_SELECTION("ui-color-logSel", 0x8b5cf6);
+
+        public final String key;
+        public final int def;
+        UiColors(String key, int def) { this.key = key; this.def = def; }
+        public int defaultRgb() { return def; }
+        /** 当前生效的 rgb（用户设置优先，否则默认）。 */
+        public int rgb() {
+            String s = Db.tryGetSetingValue(key, null);
+            if (s != null) {
+                try { return (int) Long.parseLong(s.trim(), 16); }
+                catch (NumberFormatException ignore) { }
+            }
+            return def;
+        }
+        public Color get() { return new Color(rgb()); }
+        public boolean isCustom() { return Db.tryGetSetingValue(key, null) != null; }
+        public void set(int rgb) { Db.updateSetingKV(key, String.format("%06x", rgb & 0xffffff)); }
+        public void reset() { try { Db.removeSetingK(key); } catch (Throwable ignore) { } }
+    }
 
     private ModernUi() {
     }
@@ -117,13 +155,17 @@ public final class ModernUi {
         UIManager.put("Table.showVerticalLines", true);
         UIManager.put("Table.intercellSpacing", new Dimension(1, 1));
         UIManager.put("Table.rowHeight", 28);
-        UIManager.put("Table.selectionBackground", new Color(0x3b82f6));
-        UIManager.put("Table.selectionForeground", Color.WHITE);
-        UIManager.put("Table.selectionInactiveBackground", new Color(0x94a3b8));
-        UIManager.put("Table.selectionInactiveForeground", Color.WHITE);
+        // 表格配色经 UiColors 读取（用户可在界面效果里自定义，默认即仓库原值）
+        UIManager.put("Table.background", UiColors.TABLE_BACKGROUND.get());
+        UIManager.put("Table.alternateRowColor", UiColors.TABLE_ALT_ROW.get());
+        UIManager.put("Table.gridColor", UiColors.TABLE_GRID.get());
+        UIManager.put("Table.selectionBackground", UiColors.SELECTION_BG.get());
+        UIManager.put("Table.selectionForeground", UiColors.SELECTION_FG.get());
+        UIManager.put("Table.selectionInactiveBackground", UiColors.SELECTION_INACTIVE_BG.get());
+        UIManager.put("Table.selectionInactiveForeground", UiColors.SELECTION_INACTIVE_FG.get());
         UIManager.put("TableHeader.height", 30);
-        UIManager.put("TableHeader.separatorColor", new Color(0xd4d4d8));
-        UIManager.put("TableHeader.bottomSeparatorColor", new Color(0xd4d4d8));
+        UIManager.put("TableHeader.separatorColor", UiColors.TABLE_GRID.get());
+        UIManager.put("TableHeader.bottomSeparatorColor", UiColors.TABLE_GRID.get());
         UIManager.put("MenuBar.borderColor", new Color(0xe2e8f0));
         UIManager.put("Separator.stripeWidth", 1);
         UIManager.put("TabbedPane.showTabSeparators", true);

@@ -103,20 +103,69 @@ public class UiEffectsSettingsPanel extends JPanel {
                         + "</font></body></html>");
         grid.add(toneHint, gc);
 
+        // ---- \u81ea\u5b9a\u4e49\u914d\u8272\uff082026-11-26\uff09: \u6bcf\u4e2a\u8272\u9879\u4e00\u4e2a\u8272\u5757\u6309\u94ae, \u70b9\u5f00\u53d6\u8272\u5668; \u6539\u5b8c\u91cd\u542f\u751f\u6548 ----
         gc.gridy = 8;
+        gc.fill = GridBagConstraints.HORIZONTAL;
+        gc.weightx = 1;
+        gc.insets = new Insets(14, 0, 4, 0);
+        grid.add(new JLabel("<html><b>\u81ea\u5b9a\u4e49\u914d\u8272</b></html>"), gc);
+
+        gc.gridy = 9;
+        gc.insets = new Insets(2, 0, 2, 0);
+        grid.add(buildColorRow("\u8868\u683c", new ModernUi.UiColors[]{
+                ModernUi.UiColors.TABLE_BACKGROUND, ModernUi.UiColors.TABLE_ALT_ROW, ModernUi.UiColors.TABLE_GRID}), gc);
+
+        gc.gridy = 10;
+        gc.insets = new Insets(2, 0, 2, 0);
+        grid.add(buildColorRow("\u9009\u4e2d\u884c", new ModernUi.UiColors[]{
+                ModernUi.UiColors.SELECTION_BG, ModernUi.UiColors.SELECTION_FG}), gc);
+
+        gc.gridy = 11;
+        gc.insets = new Insets(2, 0, 2, 0);
+        grid.add(buildColorRow("\u72b6\u6001\u680f", new ModernUi.UiColors[]{
+                ModernUi.UiColors.STATUS_BAR_BG, ModernUi.UiColors.STATUS_BAR_FG}), gc);
+
+        gc.gridy = 12;
+        gc.insets = new Insets(2, 0, 2, 0);
+        grid.add(buildColorRow("\u8fd0\u884c\u65e5\u5fd7", new ModernUi.UiColors[]{
+                ModernUi.UiColors.LOG_BG, ModernUi.UiColors.LOG_FG, ModernUi.UiColors.LOG_SELECTION}), gc);
+
+        gc.gridy = 13;
+        gc.fill = GridBagConstraints.NONE;
+        gc.weightx = 0;
+        gc.insets = new Insets(4, 0, 4, 0);
+        JPanel colorBtns = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 0));
+        JButton resetColorsBtn = new JButton("\u6062\u590d\u9ed8\u8ba4\u914d\u8272");
+        resetColorsBtn.addActionListener(e -> {
+            for (ModernUi.UiColors c : ModernUi.UiColors.values()) c.reset();
+            applyToMainFrame();
+            javax.swing.SwingUtilities.invokeLater(() -> {
+                java.awt.Container top = getTopLevelAncestor();
+                if (top instanceof java.awt.Window) ((java.awt.Window) top).dispose();
+            });
+        });
+        colorBtns.add(resetColorsBtn);
+        JButton restartHint = new JButton("\u5df2\u4fdd\u5b58, \u91cd\u542f GSL5 \u751f\u6548");
+        restartHint.setEnabled(false);
+        restartHint.setBorderPainted(false);
+        restartHint.setContentAreaFilled(false);
+        colorBtns.add(restartHint);
+        grid.add(colorBtns, gc);
+
+        gc.gridy = 14;
         gc.fill = GridBagConstraints.HORIZONTAL;
         gc.weightx = 1;
         gc.insets = new Insets(14, 0, 4, 0);
         JLabel sec = new JLabel("<html><b>\u81ea\u5b9a\u4e49\u58c1\u7eb8\uff08\u4e0e\u5f53\u524d\u4e3b\u9898\u878d\u5408\uff09</b></html>");
         grid.add(sec, gc);
 
-        gc.gridy = 9;
+        gc.gridy = 15;
         gc.insets = new Insets(2, 0, 4, 0);
         wallpaperPathLabel = new JLabel();
         refreshWallpaperPathLabel();
         grid.add(wallpaperPathLabel, gc);
 
-        gc.gridy = 10;
+        gc.gridy = 16;
         gc.fill = GridBagConstraints.NONE;
         gc.weightx = 0;
         JPanel btnRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 0));
@@ -128,7 +177,7 @@ public class UiEffectsSettingsPanel extends JPanel {
         btnRow.add(clearBtn);
         grid.add(btnRow, gc);
 
-        gc.gridy = 11;
+        gc.gridy = 18;
         gc.fill = GridBagConstraints.HORIZONTAL;
         gc.weightx = 1;
         gc.insets = new Insets(4, 0, 4, 0);
@@ -139,20 +188,20 @@ public class UiEffectsSettingsPanel extends JPanel {
                         + "</font></body></html>");
         grid.add(whint, gc);
 
-        gc.gridy = 12;
+        gc.gridy = 19;
         gc.fill = GridBagConstraints.HORIZONTAL;
         gc.weightx = 1;
         gc.insets = new Insets(14, 0, 4, 0);
         grid.add(new JLabel("<html><b>动效</b></html>"), gc);
 
-        gc.gridy = 13;
+        gc.gridy = 20;
         gc.insets = new Insets(2, 0, 4, 0);
         this.chkFold = new JCheckBox("启用窗口开合动画（主窗口打开 / 关闭）");
         this.chkFold.setSelected(ModernUi.isFoldAnimEnabled());
         this.chkFold.addActionListener(e -> persistFoldAnim(this.chkFold.isSelected()));
         grid.add(this.chkFold, gc);
 
-        gc.gridy = 14;
+        gc.gridy = 21;
         JPanel styleRow = new JPanel(new BorderLayout(8, 0));
         styleRow.add(new JLabel("样式"), BorderLayout.WEST);
         this.styleBox = new JComboBox<>(new String[]{"旋转（绕竖轴 3D）", "折叠（沿中缝对折）"});
@@ -161,15 +210,15 @@ public class UiEffectsSettingsPanel extends JPanel {
         styleRow.add(this.styleBox, BorderLayout.CENTER);
         grid.add(styleRow, gc);
 
-        gc.gridy = 15;
+        gc.gridy = 22;
         this.foldSlider = new JSlider(60, 900, ModernUi.getFoldDurationMs());
         grid.add(buildSliderRow("时长", this.foldSlider, true), gc);
 
-        gc.gridy = 16;
+        gc.gridy = 23;
         this.delaySlider = new JSlider(0, 2000, ModernUi.getFoldDelayMs());
         grid.add(buildSliderRow("延迟", this.delaySlider, false), gc);
 
-        gc.gridy = 17;
+        gc.gridy = 24;
         gc.fill = GridBagConstraints.HORIZONTAL;
         gc.weightx = 1;
         gc.insets = new Insets(4, 0, 4, 0);
@@ -349,5 +398,32 @@ public class UiEffectsSettingsPanel extends JPanel {
         if (f != null) {
             f.reloadWallpaper();
         }
+    }
+
+    /** 一行色项: 标签 + 若干色块按钮, 点开 JColorChooser. */
+    private static JPanel buildColorRow(String title, final ModernUi.UiColors[] items) {
+        JPanel row = new JPanel(new java.awt.FlowLayout(java.awt.FlowLayout.LEFT, 10, 0));
+        JLabel l = new JLabel(title);
+        l.setPreferredSize(new java.awt.Dimension(52, 22));
+        row.add(l);
+        for (final ModernUi.UiColors c : items) {
+            final JButton b = new JButton();
+            b.setPreferredSize(new java.awt.Dimension(46, 22));
+            b.setToolTipText(c.key + " = #" + String.format("%06x", c.rgb()));
+            b.setBackground(c.get());
+            b.setContentAreaFilled(true);
+            b.setOpaque(true);
+            b.setBorder(javax.swing.BorderFactory.createLineBorder(new java.awt.Color(0xd4d4d8)));
+            b.addActionListener(e -> {
+                java.awt.Color picked = javax.swing.JColorChooser.showDialog(b, "选择颜色 - " + title, c.get());
+                if (picked != null) {
+                    c.set(picked.getRGB());
+                    b.setBackground(picked);
+                    b.setToolTipText(c.key + " = #" + String.format("%06x", c.rgb()));
+                }
+            });
+            row.add(b);
+        }
+        return row;
     }
 }

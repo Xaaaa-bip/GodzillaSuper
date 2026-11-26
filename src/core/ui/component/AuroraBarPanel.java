@@ -29,14 +29,12 @@ public class AuroraBarPanel extends JPanel {
 
     private static final Color HEADER_SOLID = new Color(0xf4f4f5);
 
-    private static final Color[] STATUS_COLORS = {
-            new Color(0x1e293b),
-            new Color(0x273549),
-            new Color(0x1e293b),
-            new Color(0x273549),
-            new Color(0x1e293b),
-            new Color(0x273549)
-    };
+    /** 状态条极光色对：以用户状态栏底色为基调，第二色略提亮。 */
+    private static Color[] statusColors() {
+        Color a = ModernUi.statusBarBackground();
+        Color b = a.brighter();
+        return new Color[]{a, b, a, b, a, b};
+    }
     private static final Color[] HEADER_COLORS = {
             new Color(0xf4f4f5),
             new Color(0xefefef),
@@ -130,14 +128,14 @@ public class AuroraBarPanel extends JPanel {
         g2.setRenderingHint(RenderingHints.KEY_RENDERING, RenderingHints.VALUE_RENDER_QUALITY);
 
         if (!auroraEnabled) {
-            g2.setColor(variant == Variant.STATUS_DARK ? ModernUi.STATUS_BAR_BG : HEADER_SOLID);
+            g2.setColor(variant == Variant.STATUS_DARK ? ModernUi.statusBarBackground() : HEADER_SOLID);
             g2.fillRect(0, 0, w, h);
             g2.dispose();
             super.paintComponent(g);
             return;
         }
 
-        Color[] colors = variant == Variant.STATUS_DARK ? STATUS_COLORS : HEADER_COLORS;
+        Color[] colors = variant == Variant.STATUS_DARK ? statusColors() : HEADER_COLORS;
         int n = colors.length;
         float[] fractions = new float[n];
         for (int i = 0; i < n; i++) {

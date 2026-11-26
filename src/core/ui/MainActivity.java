@@ -127,6 +127,8 @@ public class MainActivity extends JFrame {
     private JMenu aboutMenu;
     private JMenu attackMenu;
     private JMenu configMenu;
+    /** 顶部一级菜单「界面效果」（2026-11-26 外置） */
+    private JMenu uiEffectMenu;
     private static JMenu pluginMenu;
     private DataView shellView;
     private JScrollPane shellViewScrollPane;
@@ -248,7 +250,7 @@ public class MainActivity extends JFrame {
         }
         this.statusLabel = new JLabel("status");
         this.statusLabel.setOpaque(false);
-        this.statusLabel.setForeground(ModernUi.STATUS_BAR_FG);
+        this.statusLabel.setForeground(ModernUi.statusBarForeground());
         this.statusAuroraPanel = new AuroraBarPanel(AuroraBarPanel.Variant.STATUS_DARK);
         this.statusLabel.setMinimumSize(new Dimension(0, 18));
         this.statusAuroraPanel.add(this.statusLabel, BorderLayout.CENTER);
@@ -344,6 +346,12 @@ public class MainActivity extends JFrame {
         bindAutoHidePopup(generateShellMenuItem);
         bindAutoHidePopup(shellLiveScanMenuItem);
         this.configMenu = new JMenu("\u914d\u7f6e");
+        // \u754c\u9762\u6548\u679c\u72ec\u7acb\u4e3a\u9876\u90e8\u4e00\u7ea7\u83dc\u5355\uff082026-11-26\uff09: \u539f\u5148\u85cf\u5728\u300c\u914d\u7f6e \u2192 \u5e94\u7528\u8bbe\u7f6e \u2192 \u754c\u9762\u6548\u679c\u300d\u6807\u7b7e\u9875\u91cc
+        this.uiEffectMenu = new JMenu("\u754c\u9762\u6548\u679c");
+        JMenuItem uiEffectMenuItem = new JMenuItem("\u754c\u9762\u6548\u679c\u2026");
+        uiEffectMenuItem.setActionCommand("uiEffect");
+        this.uiEffectMenu.add(uiEffectMenuItem);
+        bindAutoHidePopup(uiEffectMenuItem);
         JMenuItem pluginConfigMenuItem = new JMenuItem("\u63d2\u4ef6\u7ba1\u7406");
         pluginConfigMenuItem.setActionCommand("pluginConfig");
         JMenuItem appConfigMenuItem = new JMenuItem("\u5e94\u7528\u8bbe\u7f6e");
@@ -395,6 +403,7 @@ public class MainActivity extends JFrame {
         SvgIcons.apply(generateShellMenuItem, "generate");
         SvgIcons.apply(shellLiveScanMenuItem, "scan");
         SvgIcons.apply(this.configMenu, "settings");
+        SvgIcons.apply(this.uiEffectMenu, "settings");
         SvgIcons.apply(c2ProfileConfigMenuItem, "settings");
         SvgIcons.apply(appConfigMenuItem, "settings");
         SvgIcons.apply(pluginConfigMenuItem, "plugin");
@@ -409,6 +418,7 @@ public class MainActivity extends JFrame {
         menuBar.add(this.targetMenu);
         menuBar.add(this.attackMenu);
         menuBar.add(this.configMenu);
+        menuBar.add(this.uiEffectMenu);
         menuBar.add(pluginMenu);
         menuBar.add(dataSourceMenu);
         menuBar.add(this.aboutMenu);
@@ -1024,6 +1034,22 @@ public class MainActivity extends JFrame {
         this.hideShellViewPopupMenu();
         OperationAuditLog.ui("\u4e3b\u754c\u9762", "\u5e94\u7528\u8bbe\u7f6e", "");
         new AppSetingDialog();
+    }
+
+    /** \u9876\u90e8\u83dc\u5355\u300c\u754c\u9762\u6548\u679c\u2026\u300d: \u6253\u5f00\u300c\u5e94\u7528\u8bbe\u7f6e\u300d\u5e76\u76f4\u63a5\u9009\u4e2d\u300c\u754c\u9762\u6548\u679c\u300d\u6807\u7b7e\u9875\uff08\u4e0e\u539f\u5165\u53e3\u540c\u4e00\u4efd\u9762\u677f\uff0cHTML \u63d0\u793a\u7b49\u6e32\u67d3\u4e00\u81f4\uff09\u3002 */
+    private void uiEffectMenuItemClick(ActionEvent e) {
+        this.hideShellViewPopupMenu();
+        OperationAuditLog.ui("\u4e3b\u754c\u9762", "\u754c\u9762\u6548\u679c", "");
+        AppSetingDialog dlg = new AppSetingDialog();
+        javax.swing.JTabbedPane tabs = dlg.coreTabbedPane;
+        if (tabs != null) {
+            for (int i = 0; i < tabs.getTabCount(); i++) {
+                if ("\u754c\u9762\u6548\u679c".equals(tabs.getTitleAt(i))) {
+                    tabs.setSelectedIndex(i);
+                    break;
+                }
+            }
+        }
     }
 
     private void c2ProfileConfigMenuItemClick(ActionEvent e) {

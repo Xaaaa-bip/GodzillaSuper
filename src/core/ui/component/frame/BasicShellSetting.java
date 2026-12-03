@@ -150,7 +150,7 @@ public class BasicShellSetting extends JFrame {
         automaticBindClick.bindJButtonClick(this, this);
         functions.setWindowSize(this, 490, 600);
         this.clientSSLCertPathTextField.setColumns(150);
-        this.setLocationRelativeTo(MainActivity.getFrame());
+        this.setLocationRelativeTo(core.ui.UiAsync.resolveParentWindow(this));
         this.setDefaultCloseOperation(2);
         EasyI18N.installObject(this);
         this.setVisible(true);

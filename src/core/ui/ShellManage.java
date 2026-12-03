@@ -23,6 +23,7 @@ import core.ui.component.dialog.GOptionPane;
 import java.awt.Component;
 import java.awt.Container;
 import java.awt.Window;
+import java.lang.ref.WeakReference;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.util.ArrayList;
@@ -30,6 +31,9 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.NoSuchElementException;
+import java.util.concurrent.Future;
+import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.atomic.AtomicBoolean;
 import javax.swing.JFrame;
 import javax.swing.JLabel;
 import javax.swing.JPanel;
@@ -59,7 +63,11 @@ public class ShellManage extends JFrame {
     private ShellCopyTab shellCopyTab;
     private JLabel loadLabel = new JLabel("loading......", 0);
     private C2Profile c2Profile;
+    public static final String PROP_UI_READY = "gsl5.uiReady";
     private volatile boolean uiReady = false;
+    private final AtomicBoolean disposed = new AtomicBoolean(false);
+    private volatile Future<?> initFuture;
+    private volatile ScheduledFuture<?> heartbeatFuture;
     private static final HashMap<String, String> CN_HASH_MAP = new HashMap();
 
     public ShellManage(ShellEntity shellEntity) {
@@ -76,13 +84,15 @@ public class ShellManage extends JFrame {
         this.setTitle(titleString);
         this.add(this.loadLabel);
         functions.setWindowSize((Window) this, (int) 1700, (int) 680);
-        this.setLocationRelativeTo((Component) MainActivity.getFrame());
+        this.setLocationRelativeTo(UiAsync.resolveParentWindow(null));
         this.setVisible(true);
         this.setDefaultCloseOperation(2);
-        new Thread(() -> {
+        this.initFuture = UiAsync.submit(() -> {
+            if (this.disposed.get()) return;
             this.safeSetLoadLabel(EasyI18N.getI18nString((String) "\u6b63\u5728\u8fde\u63a5\u5230\u76ee\u6807....."));
             try {
                 boolean state = this.shellEntity.initShellOpertion();
+                if (this.disposed.get()) return;
                 if (state) {
                     this.safeSetLoadLabel(EasyI18N.getI18nString((String) "\u6b63\u5728\u52a0\u8f7dShellManage\u4e0a\u4e0b\u6587\u5c5e\u6027....."));
                     this.profile = shellEntity.getCurrentProfile();
@@ -98,48 +108,83 @@ public class ShellManage extends JFrame {
                     this.safeSetLoadLabel(EasyI18N.getI18nString((String) "\u6b63\u5728\u52a0\u8f7d\u53ef\u89c6\u5316\u9875\u9762....."));
                     this.loadView();
                     this.shellCopyTab.scan();
+                    if (this.disposed.get()) return;
                     this.showMainUiOnEdt();
                     if (this.profile != null && this.profile.coreConfig.enabledHeartbeat && !shellEntity.isUseCache()) {
-                        new Thread(() -> {
-                            long heartbeatSleepTime = this.profile.coreConfig.heartbeatSleepTime;
-                            int heartbeatJitterTime = (int) ((double) heartbeatSleepTime
-                                    * Double.parseDouble("0." + this.profile.coreConfig.heartbeatJitter));
-                            try {
-                                while (this.payload.isAlive()) {
-                                    long currentTime = System.currentTimeMillis();
-                                    long _time = currentTime - this.payload.lastSendTime();
-                                    if (_time > heartbeatSleepTime && !this.payload.test()) {
-                                        Log.error((String) "\u5fc3\u8df3\u5305\u53d1\u9001\u5931\u8d25! \u5fc3\u8df3\u5305\u7ebf\u7a0b\u5df2\u9000\u51fa");
-                                        return;
-                                    }
-                                    long realSleepTime = functions.randomInt((int) 0, (int) heartbeatJitterTime);
-                                    Thread.sleep(heartbeatSleepTime + realSleepTime);
-                                }
-                            } catch (Throwable e) {
-                                Log.log((String) "\u5fc3\u8df3\u7ebf\u7a0b\u53d1\u9001\u5f02\u5e38\u5df2\u9000\u51fa msg:%s",
-                                        (Object[]) new Object[]{e.getMessage()});
-                            }
-                        }).start();
+                        this.startHeartbeat();
                     }
-                } else if (this.isShowing()) {
-                    GOptionPane.showMessageDialog(null, (Object) "\u521d\u59cb\u5316\u5931\u8d25", (String) "\u63d0\u793a", (int) 2);
-                    this.dispose();
+                } else {
+                    UiAsync.runOnEdt(() -> {
+                        if (!this.disposed.get() && this.isShowing()) {
+                            GOptionPane.showMessageDialog(this, (Object) "\u521d\u59cb\u5316\u5931\u8d25", (String) "\u63d0\u793a", (int) 2);
+                            this.dispose();
+                        }
+                    });
                 }
             } catch (Throwable e) {
-                if (this.isShowing()) {
-                    GOptionPane.showThrowableMessageDialog(null,
-                            (String) "\u521d\u59cb\u5316Shell\u56fe\u5f62\u5316\u754c\u9762\u65f6\u53d1\u751f\u9519\u8bef", (Throwable) e);
-                    this.dispose();
-                }
+                Log.error(e);
+                UiAsync.runOnEdt(() -> {
+                    if (!this.disposed.get() && this.isShowing()) {
+                        GOptionPane.showThrowableMessageDialog(this,
+                                (String) "\u521d\u59cb\u5316Shell\u56fe\u5f62\u5316\u754c\u9762\u65f6\u53d1\u751f\u9519\u8bef", (Throwable) e);
+                        this.dispose();
+                    }
+                });
             }
-        }, "ShellManage-init").start();
+        });
+    }
+
+    private void startHeartbeat() {
+        if (this.disposed.get() || this.profile == null) return;
+        final long heartbeatSleepTime = Math.max(1000L, this.profile.coreConfig.heartbeatSleepTime);
+        int jitter;
+        try {
+            jitter = (int) ((double) heartbeatSleepTime * Double.parseDouble("0." + this.profile.coreConfig.heartbeatJitter));
+        } catch (Exception e) {
+            Log.error(e);
+            jitter = 0;
+        }
+        final int heartbeatJitterTime = Math.max(0, jitter);
+        scheduleNextHeartbeat(new WeakReference<ShellManage>(this), heartbeatSleepTime, heartbeatJitterTime);
+    }
+
+    private static void scheduleNextHeartbeat(final WeakReference<ShellManage> ref,
+                                              final long sleepTime, final int jitterTime) {
+        ShellManage owner = ref.get();
+        if (owner == null || owner.disposed.get()) return;
+        long delay = sleepTime + (jitterTime > 0 ? functions.randomInt(0, jitterTime) : 0);
+        owner.heartbeatFuture = UiAsync.schedule(() -> {
+            ShellManage sm = ref.get();
+            if (sm == null || sm.disposed.get() || Thread.currentThread().isInterrupted()) {
+                return;
+            }
+            try {
+                Payload pl = sm.payload;
+                if (pl == null || !pl.isAlive()) {
+                    return;
+                }
+                long elapsed = System.currentTimeMillis() - pl.lastSendTime();
+                if (elapsed > sleepTime && !pl.test()) {
+                    Log.error("\u5fc3\u8df3\u5305\u53d1\u9001\u5931\u8d25! \u5fc3\u8df3\u4efb\u52a1\u5df2\u505c\u6b62");
+                    return;
+                }
+                scheduleNextHeartbeat(ref, sleepTime, jitterTime);
+            } catch (Throwable e) {
+                Log.log("\u5fc3\u8df3\u4efb\u52a1\u5f02\u5e38\u5df2\u505c\u6b62 msg:%s", new Object[]{e.getMessage()});
+            }
+        }, delay);
+    }
+
+    public boolean isHeartbeatActive() {
+        ScheduledFuture<?> f = this.heartbeatFuture;
+        return f != null && !f.isDone() && !f.isCancelled();
     }
 
     private void safeSetLoadLabel(String text) {
         try {
             SwingUtilities.invokeAndWait(() -> this.loadLabel.setText(text));
         } catch (Throwable e) {
-            e.printStackTrace();
+            util.Log.error(e);
         }
     }
 
@@ -170,6 +215,8 @@ public class ShellManage extends JFrame {
                     this.invalidate();
                     this.repaint();
                     this.setVisible(true);
+                    this.firePropertyChange(PROP_UI_READY, false, true);
+                    ShellLinkedWindowChrome.onShellUiReady(this);
                 } catch (Throwable t) {
                     Log.error(t);
                 }
@@ -412,21 +459,33 @@ public class ShellManage extends JFrame {
 
     @Override
     public void dispose() {
-        super.dispose();
+        if (!this.disposed.compareAndSet(false, true)) {
+            return;
+        }
+        Future<?> initF = this.initFuture;
+        if (initF != null) {
+            initF.cancel(true);
+            this.initFuture = null;
+        }
+        ScheduledFuture<?> hbF = this.heartbeatFuture;
+        if (hbF != null) {
+            hbF.cancel(true);
+            this.heartbeatFuture = null;
+        }
         try {
-            this.tabbedPane.disable();
+            if (this.tabbedPane != null) {
+                this.tabbedPane.setEnabled(false);
+            }
             for (JPanel jPanel : this.allViews) {
-                if (!jPanel.isEnabled()) {
-                    continue;
+                if (jPanel != null && jPanel.isEnabled()) {
+                    jPanel.setEnabled(false);
                 }
-                jPanel.disable();
             }
         } catch (Exception e) {
             Log.error((Throwable) e);
         }
-        new Thread(this::close).start();
         super.dispose();
-        System.gc();
+        UiAsync.submit(this::close);
     }
 
     public void close() {
@@ -436,7 +495,7 @@ public class ShellManage extends JFrame {
             try {
                 plugin.close();
             } catch (Throwable e) {
-                e.printStackTrace();
+                util.Log.error(e);
             }
         });
         if (this.payload != null && ApplicationContext.isOpenC((String) "isAutoCloseShell")) {

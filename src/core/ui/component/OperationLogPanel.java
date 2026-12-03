@@ -1,6 +1,7 @@
 package core.ui.component;
 
 import core.OperationLogRuntime;
+import core.ui.ModernUi;
 import core.persist.OperationLogStore;
 import java.awt.BorderLayout;
 import java.awt.Color;
@@ -23,8 +24,8 @@ public class OperationLogPanel extends JPanel {
 
     private static final Color HEADER_FG = new Color(0x334155);
     private static final Color HEADER_BORDER = new Color(0xd4d4d8);
-    private static final Color LOG_BG = new Color(0x111317);
-    private static final Color LOG_FG = new Color(0xe4e4e7);
+    private static final Color LOG_BG = ModernUi.UiColors.LOG_BG.get();
+    private static final Color LOG_FG = ModernUi.UiColors.LOG_FG.get();
     private static final Color LOG_ACCENT_DIM = new Color(0x64748b);
 
     private final JTextArea logTextArea = new JTextArea();
@@ -54,7 +55,7 @@ public class OperationLogPanel extends JPanel {
         logTextArea.setForeground(LOG_FG);
         logTextArea.setCaretColor(LOG_ACCENT_DIM);
         logTextArea.setSelectedTextColor(LOG_FG);
-        logTextArea.setSelectionColor(new Color(0x8b5cf6));
+        logTextArea.setSelectionColor(ModernUi.UiColors.LOG_SELECTION.get());
         logTextArea.setBorder(BorderFactory.createEmptyBorder(6, 10, 8, 10));
         logScroll.setBorder(BorderFactory.createEmptyBorder());
         logScroll.getViewport().setBackground(LOG_BG);

@@ -127,6 +127,8 @@ public class MainActivity extends JFrame {
     private JMenu aboutMenu;
     private JMenu attackMenu;
     private JMenu configMenu;
+    /** 顶部一级菜单「界面效果」（2026-11-26 外置） */
+    private JMenu uiEffectMenu;
     private static JMenu pluginMenu;
     private DataView shellView;
     private JScrollPane shellViewScrollPane;
@@ -248,9 +250,9 @@ public class MainActivity extends JFrame {
         }
         this.statusLabel = new JLabel("status");
         this.statusLabel.setOpaque(false);
-        this.statusLabel.setForeground(ModernUi.STATUS_BAR_FG);
+        this.statusLabel.setForeground(ModernUi.statusBarForeground());
         this.statusAuroraPanel = new AuroraBarPanel(AuroraBarPanel.Variant.STATUS_DARK);
-        this.statusLabel.setMinimumSize(new Dimension(0, 18));
+        this.statusLabel.setMinimumSize(UiAsync.scaledDimension(0, 18));
         this.statusAuroraPanel.add(this.statusLabel, BorderLayout.CENTER);
         this.targetIndicatorLabel = new JLabel("localdb");
         this.targetIndicatorLabel.setForeground(Color.GRAY);
@@ -259,11 +261,9 @@ public class MainActivity extends JFrame {
                 BorderFactory.createEmptyBorder(0, 12, 0, 8),
                 BorderFactory.createEmptyBorder()));
         this.updateTargetIndicator();
-        Vector<Vector<String>> headerRow = Db.getAllShell();
-        this.columnVector = (Vector) headerRow.get(0).clone();
-        this.columnVector.add(SHELL_TABLE_COL_LOCATION);
+        this.columnVector = new Vector<String>(java.util.Arrays.asList(
+                "id", "url", "payload", "cryption", "proxyType", "remark", "createTime", SHELL_TABLE_COL_LOCATION));
         this.shellView = new DataView((Vector) null, this.columnVector, -1, -1);
-        this.refreshShellView();
         this.shellView.setSelectionMode(2);
         this.shellView.setShowGrid(true);
         this.shellView.setFillsViewportHeight(true);
@@ -272,8 +272,9 @@ public class MainActivity extends JFrame {
         this.kindModel = new DefaultListModel<String>();
         this.kindList = new JList<String>(this.kindModel);
         this.kindList.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
-        this.kindList.setFixedCellHeight(24);
-        this.refreshKindList();
+        this.kindList.setFixedCellHeight(UiAsync.scaledPx(24));
+        this.kindModel.addElement("HTTP(S) (0)");
+        this.kindModel.addElement("\u6570\u636e\u5e93 (0)");
         this.kindList.setSelectedIndex(0);
         this.kindList.addListSelectionListener(e -> {
             if (e.getValueIsAdjusting()) {
@@ -291,9 +292,11 @@ public class MainActivity extends JFrame {
         this.splitPane.setRightComponent(this.shellViewScrollPane = new JScrollPane(this.shellView));
         this.shellViewScrollPane.setBorder(BorderFactory.createEmptyBorder());
         this.splitPane.setLeftComponent(this.shellGroupScrollPane = new JScrollPane(this.kindList));
-        this.shellGroupScrollPane.setMinimumSize(new Dimension(120, 0));
-        this.kindList.setMinimumSize(new Dimension(120, 0));
-        this.shellGroupScrollPane.getViewport().setMinimumSize(new Dimension(120, 0));
+        Dimension leftMin = UiAsync.scaledDimension(120, 0);
+        this.shellGroupScrollPane.setMinimumSize(leftMin);
+        this.kindList.setMinimumSize(leftMin);
+        this.shellGroupScrollPane.getViewport().setMinimumSize(leftMin);
+        this.refreshShellView();
         this.verticalMainSplit = new JSplitPane(0, this.splitPane, this.operationLogPanel);
         this.verticalMainSplit.setResizeWeight(0.74);
         this.verticalMainSplit.setOneTouchExpandable(true);
@@ -344,6 +347,12 @@ public class MainActivity extends JFrame {
         bindAutoHidePopup(generateShellMenuItem);
         bindAutoHidePopup(shellLiveScanMenuItem);
         this.configMenu = new JMenu("\u914d\u7f6e");
+        // \u754c\u9762\u6548\u679c\u72ec\u7acb\u4e3a\u9876\u90e8\u4e00\u7ea7\u83dc\u5355\uff082026-11-26\uff09: \u539f\u5148\u85cf\u5728\u300c\u914d\u7f6e \u2192 \u5e94\u7528\u8bbe\u7f6e \u2192 \u754c\u9762\u6548\u679c\u300d\u6807\u7b7e\u9875\u91cc
+        this.uiEffectMenu = new JMenu("\u754c\u9762\u6548\u679c");
+        JMenuItem uiEffectMenuItem = new JMenuItem("\u754c\u9762\u6548\u679c\u2026");
+        uiEffectMenuItem.setActionCommand("uiEffect");
+        this.uiEffectMenu.add(uiEffectMenuItem);
+        bindAutoHidePopup(uiEffectMenuItem);
         JMenuItem pluginConfigMenuItem = new JMenuItem("\u63d2\u4ef6\u7ba1\u7406");
         pluginConfigMenuItem.setActionCommand("pluginConfig");
         JMenuItem appConfigMenuItem = new JMenuItem("\u5e94\u7528\u8bbe\u7f6e");
@@ -395,6 +404,7 @@ public class MainActivity extends JFrame {
         SvgIcons.apply(generateShellMenuItem, "generate");
         SvgIcons.apply(shellLiveScanMenuItem, "scan");
         SvgIcons.apply(this.configMenu, "settings");
+        SvgIcons.apply(this.uiEffectMenu, "settings");
         SvgIcons.apply(c2ProfileConfigMenuItem, "settings");
         SvgIcons.apply(appConfigMenuItem, "settings");
         SvgIcons.apply(pluginConfigMenuItem, "plugin");
@@ -409,6 +419,7 @@ public class MainActivity extends JFrame {
         menuBar.add(this.targetMenu);
         menuBar.add(this.attackMenu);
         menuBar.add(this.configMenu);
+        menuBar.add(this.uiEffectMenu);
         menuBar.add(pluginMenu);
         menuBar.add(dataSourceMenu);
         menuBar.add(this.aboutMenu);
@@ -522,7 +533,7 @@ public class MainActivity extends JFrame {
         this.installGlobalKeyboardHandler();
         this.installToneOverlay();
         // 后台预热 IP 库（首次查询要读 ipdb，放 EDT 上会卡）
-        new Thread(() -> IpLocationService.init(), "gsl5-ipdb-warm").start();
+        UiAsync.submit(() -> IpLocationService.init());
         // 先装覆盖层（不抓快照），窗口可见且布局完成后由 windowOpened 触发 start()
         if (ModernUi.isFoldAnimEnabled() && FoldTransition.isAvailable()) {
             this.pendingFold = FoldTransition.foldOpen(this, this.toneOverlay,
@@ -532,20 +543,62 @@ public class MainActivity extends JFrame {
         this.setDefaultCloseOperation(javax.swing.WindowConstants.DO_NOTHING_ON_CLOSE);
     }
 
-    /** 关闭主窗口：开了动效就先播收起动画，再真正退出（等价于原来的 EXIT_ON_CLOSE）。 */
+    /** 关闭主窗口：开了动效就先播收起动画，再有序清理资源并退出。 */
     private void exitWithFold() {
         if (ModernUi.isFoldAnimEnabled() && FoldTransition.isAvailable() && isShowing()) {
             FoldTransition.foldClose(this, this.toneOverlay, ModernUi.getFoldDurationMs(),
                     ModernUi.isFoldRotate(), new Runnable() {
                         public void run() {
-                            MainActivity.this.dispose();
-                            System.exit(0);
+                            MainActivity.this.performGracefulExit();
                         }
                     });
         } else {
-            this.dispose();
-            System.exit(0);
+            this.performGracefulExit();
         }
+    }
+
+    /** 有序关闭：停止后台服务/线程池、释放子窗口与数据库连接，最后退出。 */
+    private void performGracefulExit() {
+        try {
+            shells.plugins.generic.McpService.stopServer();
+        } catch (Throwable t) {
+            Log.error(t);
+        }
+        try {
+            for (Window w : Window.getWindows()) {
+                if (w != null && w != this && w.isDisplayable()) {
+                    try {
+                        w.dispose();
+                    } catch (Throwable t) {
+                        Log.error(t);
+                    }
+                }
+            }
+        } catch (Throwable t) {
+            Log.error(t);
+        }
+        try {
+            UiAsync.shutdown();
+        } catch (Throwable t) {
+            Log.error(t);
+        }
+        try {
+            core.ui.component.dialog.SafeFileSystemView.shutdownPool();
+        } catch (Throwable t) {
+            Log.error(t);
+        }
+        try {
+            Db.Tclose();
+        } catch (Throwable t) {
+            Log.error(t);
+        }
+        try {
+            this.dispose();
+        } catch (Throwable t) {
+            Log.error(t);
+        }
+        mainActivityFrame = null;
+        System.exit(0);
     }
 
     /** 设置面板「预览」按钮：按当前设置重播一次展开动效。 */
@@ -700,28 +753,13 @@ public class MainActivity extends JFrame {
 
     private static void switchLocalDb() {
         try {
-            java.lang.reflect.Field f = Db.class.getDeclaredField("dbConn");
-            f.setAccessible(true);
-            java.sql.Connection old = (java.sql.Connection) f.get(null);
-            Class.forName("org.sqlite.JDBC");
-            java.sql.Connection c = java.sql.DriverManager.getConnection("jdbc:sqlite:data.db");
-            try (java.sql.Statement s = c.createStatement()) {
-                s.execute("PRAGMA journal_mode=WAL");
-            } catch (Exception ignored) {
-            }
-            f.set(null, c);
+            core.service.DbManagementService.switchToLocalDb();
             isRemoteDb = false;
             remoteDbUrl = "";
-            if (old != null && !old.isClosed()) {
-                try {
-                    old.close();
-                } catch (Exception ex) {
-                }
-            }
-            Log.log("Switched Db to local data.db");
         } catch (Exception e) {
             Log.error(e);
-            javax.swing.JOptionPane.showMessageDialog(null, "\u5207\u636e\u672c\u5730\u5e93\u5931\u8d25: " + e.getMessage());
+            UiAsync.runOnEdt(() -> javax.swing.JOptionPane.showMessageDialog(
+                    UiAsync.resolveParentWindow(null), "\u5207\u6362\u672c\u5730\u5e93\u5931\u8d25: " + e.getMessage()));
         }
     }
 
@@ -1026,6 +1064,22 @@ public class MainActivity extends JFrame {
         new AppSetingDialog();
     }
 
+    /** \u9876\u90e8\u83dc\u5355\u300c\u754c\u9762\u6548\u679c\u2026\u300d: \u6253\u5f00\u300c\u5e94\u7528\u8bbe\u7f6e\u300d\u5e76\u76f4\u63a5\u9009\u4e2d\u300c\u754c\u9762\u6548\u679c\u300d\u6807\u7b7e\u9875\uff08\u4e0e\u539f\u5165\u53e3\u540c\u4e00\u4efd\u9762\u677f\uff0cHTML \u63d0\u793a\u7b49\u6e32\u67d3\u4e00\u81f4\uff09\u3002 */
+    private void uiEffectMenuItemClick(ActionEvent e) {
+        this.hideShellViewPopupMenu();
+        OperationAuditLog.ui("\u4e3b\u754c\u9762", "\u754c\u9762\u6548\u679c", "");
+        AppSetingDialog dlg = new AppSetingDialog();
+        javax.swing.JTabbedPane tabs = dlg.coreTabbedPane;
+        if (tabs != null) {
+            for (int i = 0; i < tabs.getTabCount(); i++) {
+                if ("\u754c\u9762\u6548\u679c".equals(tabs.getTitleAt(i))) {
+                    tabs.setSelectedIndex(i);
+                    break;
+                }
+            }
+        }
+    }
+
     private void c2ProfileConfigMenuItemClick(ActionEvent e) {
         this.hideShellViewPopupMenu();
         OperationAuditLog.ui("\u4e3b\u754c\u9762", "C2Profile \u8bbe\u7f6e", "");
@@ -1057,45 +1111,7 @@ public class MainActivity extends JFrame {
 
         Vector<String> cols = new Vector<>();
         cols.add("Time"); cols.add("Operator"); cols.add("Action"); cols.add("Shell"); cols.add("Detail");
-        Vector<Vector<String>> rows = new Vector<>();
-
-        Runnable loadData = () -> {
-            rows.clear();
-            try {
-                java.lang.reflect.Field f = Db.class.getDeclaredField("dbConn");
-                f.setAccessible(true);
-                java.sql.Connection c = (java.sql.Connection) f.get(null);
-                if (c != null) {
-                    java.sql.Statement s = c.createStatement();
-                    java.sql.ResultSet rs = s.executeQuery("SELECT username, shell_id, action, detail, create_time FROM operation_log ORDER BY create_time DESC");
-                    int addCount = 0, delCount = 0, execCount = 0, otherCount = 0;
-                    while (rs.next()) {
-                        Vector<String> row = new Vector<>();
-                        row.add(rs.getString(5));
-                        row.add(rs.getString(1));
-                        row.add(rs.getString(3));
-                        String sid = rs.getString(2);
-                        row.add(sid != null && sid.length() > 8 ? sid.substring(0, 8) : (sid != null ? sid : ""));
-                        row.add(rs.getString(4));
-                        rows.add(row);
-                        String action = rs.getString(3);
-                        if (action != null) {
-                            if (action.contains("\u65b0\u589e") || action.contains("\u65b0\u589e") || action.contains("\u65b0\u589e")) addCount++;
-                            else if (action.contains("\u5220\u9664") || action.contains("\u7f16\u8f91")) delCount++;
-                            else if (action.contains("\u6267\u884c")) execCount++;
-                            else otherCount++;
-                        }
-                    }
-                    s.close();
-                    int total = addCount + delCount + execCount + otherCount;
-                    statsLabel.setText("\u603b\u8ba1: " + total + " | \u65b0\u589e: " + addCount + " | \u5220\u9664: " + delCount + " | \u6267\u884c: " + execCount + " | \u5176\u4ed6: " + otherCount);
-                    if (total == 0) statsLabel.setText("\u65e0\u64cd\u4f5c\u65e5\u5fd7");
-                }
-            } catch (Exception ex) { statsLabel.setText("Error: " + ex.getMessage()); }
-        };
-        loadData.run();
-
-        DefaultTableModel model = new DefaultTableModel(rows, cols);
+        DefaultTableModel model = new DefaultTableModel(new Vector<>(), cols);
         JTable table = new JTable(model);
         table.setFillsViewportHeight(true);
         table.setAutoCreateRowSorter(true);
@@ -1105,7 +1121,7 @@ public class MainActivity extends JFrame {
                 if (v == null) return comp;
                 String val = v.toString();
                 if (!sel) {
-                    if (val.contains("\u65b0\u589e") || val.contains("\u65b0\u589e") || val.contains("\u65b0\u589e")) comp.setBackground(new Color(230, 255, 230));
+                    if (val.contains("\u65b0\u589e")) comp.setBackground(new Color(230, 255, 230));
                     else if (val.contains("\u5220\u9664") || val.contains("\u7f16\u8f91")) comp.setBackground(new Color(255, 230, 230));
                     else if (val.contains("\u6267\u884c")) comp.setBackground(new Color(230, 240, 255));
                     else if (val.contains("\u4ea4\u4e92") || val.contains("\u5176\u4ed6")) comp.setBackground(new Color(255, 250, 230));
@@ -1115,22 +1131,44 @@ public class MainActivity extends JFrame {
             }
         });
 
+        Runnable loadDataAsync = () -> {
+            refreshBtn.setEnabled(false);
+            statsLabel.setText("\u52a0\u8f7d\u4e2d...");
+            UiAsync.supply(
+                    () -> core.service.DbManagementService.queryOperationLogs(),
+                    snap -> {
+                        model.setRowCount(0);
+                        for (Vector<String> rw : snap.rows) model.addRow(rw);
+                        int total = snap.total();
+                        if (total == 0) {
+                            statsLabel.setText("\u65e0\u64cd\u4f5c\u65e5\u5fd7");
+                        } else {
+                            statsLabel.setText("\u603b\u8ba1: " + total + " | \u65b0\u589e: " + snap.addCount
+                                    + " | \u5220\u9664: " + snap.delCount + " | \u6267\u884c: " + snap.execCount
+                                    + " | \u5176\u4ed6: " + snap.otherCount);
+                        }
+                    },
+                    ex -> statsLabel.setText("Error: " + ex.getMessage()),
+                    () -> refreshBtn.setEnabled(true));
+        };
+
         JScrollPane sp = new JScrollPane(table);
         frame.add(topPanel, BorderLayout.NORTH);
         frame.add(sp, BorderLayout.CENTER);
 
-        refreshBtn.addActionListener(ev -> { loadData.run(); model.setRowCount(0); for (Vector<String> rw : rows) model.addRow(rw); });
+        refreshBtn.addActionListener(ev -> loadDataAsync.run());
 
-        frame.setSize(960, 550);
+        frame.setSize(UiAsync.scaledPx(960), UiAsync.scaledPx(550));
         frame.setLocationRelativeTo(this);
         frame.setDefaultCloseOperation(JFrame.DISPOSE_ON_CLOSE);
         frame.setVisible(true);
+        loadDataAsync.run();
     }
 
 
         private void aboutMenuItemClick(ActionEvent e) {
         this.hideShellViewPopupMenu();
-        GOptionPane.showMessageDialog(getFrame(), "\u611f\u8c22\u60a8\u7684\u652f\u6301\uff01", "\u8d5e\u52a9", 1);
+        GOptionPane.showMessageDialog(UiAsync.resolveParentWindow(this), "\u611f\u8c22\u60a8\u7684\u652f\u6301\uff01", "\u8d5e\u52a9", 1);
     }
         private void checkUpdateMenuItemClick(ActionEvent e) {
         this.hideShellViewPopupMenu();
@@ -1138,7 +1176,7 @@ public class MainActivity extends JFrame {
     }
 
     private static void checkForUpdate(boolean silentUpToDate) {
-        new Thread(() -> {
+        UiAsync.submit(() -> {
             try {
                 java.net.URL url = new java.net.URL("https://api.github.com/repos/Xaaaa-bip/GodzillaSuper/releases/latest");
                 java.net.HttpURLConnection conn = (java.net.HttpURLConnection) url.openConnection();
@@ -1194,10 +1232,10 @@ public class MainActivity extends JFrame {
                 }
             } catch (Exception ex) {
                 Log.error(ex);
-                SwingUtilities.invokeLater(() ->
-                    GOptionPane.showMessageDialog(getFrame(), "\u68c0\u67e5\u66f4\u65b0\u5931\u8d25: " + ex.getMessage(), "\u68c0\u67e5\u66f4\u65b0", 2));
+                UiAsync.runOnEdt(() ->
+                    GOptionPane.showMessageDialog(UiAsync.resolveParentWindow(null), "\u68c0\u67e5\u66f4\u65b0\u5931\u8d25: " + ex.getMessage(), "\u68c0\u67e5\u66f4\u65b0", 2));
             }
-        }).start();
+        });
     }
 
     private static String extractJsonString(String json, String key) {
@@ -1402,7 +1440,7 @@ public class MainActivity extends JFrame {
         });
         south.add(pasteBtn);
         panel.add(south, BorderLayout.SOUTH);
-        panel.setPreferredSize(new Dimension(660, 280));
+        panel.setPreferredSize(UiAsync.scaledDimension(660, 280));
         int r = GOptionPane.showConfirmDialog(this, panel, "\u5bfc\u5165\u94fe\u63a5",
                 GOptionPane.OK_CANCEL_OPTION, GOptionPane.PLAIN_MESSAGE);
         if (r != GOptionPane.OK_OPTION) {
@@ -1482,16 +1520,19 @@ public class MainActivity extends JFrame {
                 try {
                     shell.setConnTimeout(Integer.parseInt(fields[9]));
                 } catch (Exception e) {
+                    Log.error(e);
                 }
                 try {
                     shell.setReadTimeout(Integer.parseInt(fields[10]));
                 } catch (Exception e) {
+                    Log.error(e);
                 }
                 shell.setProxyType(decodeField(fields[11]));
                 shell.setProxyHost(decodeField(fields[12]));
                 try {
                     shell.setProxyPort(Integer.parseInt(fields[13]));
                 } catch (Exception e) {
+                    Log.error(e);
                 }
                 shell.setRemark(decodeField(fields[14]));
                 shell.setC2ProfileName(decodeField(fields[15]));
@@ -1500,22 +1541,27 @@ public class MainActivity extends JFrame {
                     try {
                         shell.setMaxErrRetry(Integer.parseInt(fields[16]));
                     } catch (Exception e) {
+                        Log.error(e);
                     }
                     try {
                         shell.setOnceBigFileDownloadByteNum(Integer.parseInt(fields[17]));
                     } catch (Exception e) {
+                        Log.error(e);
                     }
                     try {
                         shell.setOnceBigFileUploadByteNum(Integer.parseInt(fields[18]));
                     } catch (Exception e) {
+                        Log.error(e);
                     }
                     try {
                         shell.setBigFileDownloadThreadNum(Integer.parseInt(fields[19]));
                     } catch (Exception e) {
+                        Log.error(e);
                     }
                     try {
                         shell.setMergeResponseCookie(Boolean.parseBoolean(fields[20]));
                     } catch (Exception e) {
+                        Log.error(e);
                     }
                     shell.setClientCertPath(decodeField(fields[21]));
                     shell.setClientCertPassword(decodeField(fields[22]));
@@ -1704,24 +1750,25 @@ public class MainActivity extends JFrame {
             ids[r] = id == null ? null : id.toString();
         }
         final int col = this.shellView.getColumnCount() - 1;
-        new Thread(() -> {
+        UiAsync.submit(() -> {
             IpLocationService.init();
             final String[] loc = new String[n];
             for (int r = 0; r < n; r++) {
                 try {
                     loc[r] = IpLocationService.lookupUrl(urls[r]);
-                } catch (Throwable ignored) {
+                } catch (Throwable t) {
+                    Log.error(t);
                     loc[r] = "";
                 }
             }
-            SwingUtilities.invokeLater(() -> {
+            UiAsync.runOnEdt(() -> {
                 for (int r = 0; r < this.shellView.getRowCount() && r < n; r++) {
                     Object id = this.shellView.getValueAt(r, 0);
                     if (id == null || !id.toString().equals(ids[r])) continue; // 列表变了就跳过该行
                     this.shellView.setValueAt(loc[r], r, col);
                 }
             });
-        }, "gsl5-ipdb").start();
+        });
     }
 
     private Vector<Vector<String>> applyQuickFilter(Vector<Vector<String>> rows) {
@@ -1741,7 +1788,7 @@ public class MainActivity extends JFrame {
         String cur = GOptionPane.showInputDialog(this, "过滤关键字（留空显示全部）", this.quickFilter == null ? "" : this.quickFilter);
         if (cur == null) return;
         this.quickFilter = cur;
-        refreshShellViewNow();
+        refreshShellView();
         if (this.operationLogPanel != null) {
             this.operationLogPanel.appendLine(cur.trim().isEmpty()
                     ? "[\u8fc7\u6ee4] \u5df2\u6e05\u9664\u8fc7\u6ee4"
@@ -1755,22 +1802,39 @@ public class MainActivity extends JFrame {
         this.interactMenuItemClick(null);
     }
 
-    public void refreshShellView() {
-        BusyCursor.run(this, () -> refreshShellViewNow());
-    }
+    private final java.util.concurrent.atomic.AtomicLong refreshSeq = new java.util.concurrent.atomic.AtomicLong(0);
+    private static final java.time.format.DateTimeFormatter TIME_ONLY_FMT =
+            java.time.format.DateTimeFormatter.ofPattern("HH:mm:ss");
 
-    /** 刷新实现：先立即出列表（不含归属地），后台补算归属地，并保持选中与滚动位置。 */
-    private void refreshShellViewNow() {
+    public void refreshShellView() {
+        final long seq = this.refreshSeq.incrementAndGet();
         final String[] keepIds = selectedShellIds();
         final int keepScroll = (this.shellViewScrollPane == null)
                 ? 0 : this.shellViewScrollPane.getVerticalScrollBar().getValue();
-        Vector<Vector<String>> rowsVector = Db.getAllShell();
-        if (rowsVector == null || rowsVector.isEmpty()) {
-            rowsVector = new Vector<Vector<String>>();
-        } else {
-            rowsVector.remove(0);
+        final String targetKind = this.currentKind;
+        BusyCursor.push(this);
+        UiAsync.supply(
+                () -> Db.getAllShell(),
+                allRows -> {
+                    if (seq != this.refreshSeq.get()) {
+                        return;
+                    }
+                    applyShellRowsOnEdt(allRows, targetKind, keepIds, keepScroll);
+                },
+                err -> Log.error(err),
+                () -> BusyCursor.pop(this));
+    }
+
+    /** 刷新实现：接收后台查询结果并在 EDT 渲染表格、分组计数与异步归属地。 */
+    private void applyShellRowsOnEdt(Vector<Vector<String>> allRows, String targetKind,
+                                     String[] keepIds, int keepScroll) {
+        Vector<Vector<String>> dataRows = new Vector<Vector<String>>();
+        if (allRows != null && allRows.size() > 1) {
+            for (int i = 1; i < allRows.size(); i++) {
+                dataRows.add(new Vector<String>(allRows.get(i)));
+            }
         }
-        rowsVector = filterRowsByKind(rowsVector, this.currentKind);
+        Vector<Vector<String>> rowsVector = filterRowsByKind(dataRows, targetKind);
         rowsVector = applyQuickFilter(rowsVector);
         for (Vector<String> row : rowsVector) {
             row.add(""); // 归属地占位，稍后异步填
@@ -1780,10 +1844,10 @@ public class MainActivity extends JFrame {
         WallpaperTableStyle.applyToShellTable(this.shellView);
         restoreSelection(keepIds, keepScroll);
         fillIpLocationsAsync();
-        this.refreshKindList();
+        this.refreshKindList(allRows);
         this.updateStatusBarText(rowsVector.size());
         if (this.operationLogPanel != null) {
-            String ts = new SimpleDateFormat("HH:mm:ss").format(new Date());
+            String ts = java.time.LocalTime.now().format(TIME_ONLY_FMT);
             this.operationLogPanel.appendLine(String.format("[%s] \u5df2\u52a0\u8f7d Shell \u5217\u8868: %d", ts, rowsVector.size()));
         }
     }
@@ -1826,12 +1890,15 @@ public class MainActivity extends JFrame {
     }
 
     private void refreshKindList() {
+        UiAsync.supply(() -> Db.getAllShell(), this::refreshKindList, err -> Log.error(err), null);
+    }
+
+    private void refreshKindList(Vector<Vector<String>> all) {
         if (this.kindModel == null) {
             return;
         }
         int http = 0;
         int db = 0;
-        Vector<Vector<String>> all = Db.getAllShell();
         if (all != null && all.size() > 1) {
             for (int i = 1; i < all.size(); i++) {
                 if (KIND_DB.equals(rowKind(all.get(i)))) {
@@ -1883,8 +1950,8 @@ public class MainActivity extends JFrame {
                     java.awt.Container view = (java.awt.Container) mcpClass.getMethod("getView").invoke(mcp);
                     JFrame frame = new JFrame("MCP \u670d\u52a1\u63a7\u5236\u9762\u677f");
                     frame.setContentPane(view);
-                    frame.setSize(780, 520);
-                    frame.setMinimumSize(new java.awt.Dimension(640, 420));
+                    frame.setSize(UiAsync.scaledPx(780), UiAsync.scaledPx(520));
+                    frame.setMinimumSize(UiAsync.scaledDimension(640, 420));
                     frame.setLocationRelativeTo(MainActivity.this);
                     frame.setDefaultCloseOperation(JFrame.DISPOSE_ON_CLOSE);
                     frame.setVisible(true);
@@ -1894,7 +1961,9 @@ public class MainActivity extends JFrame {
                         javax.swing.JOptionPane.showMessageDialog(MainActivity.this,
                                 "MCP \u9762\u677f\u6253\u5f00\u5931\u8d25: " + ex.getMessage(),
                                 "MCP", javax.swing.JOptionPane.ERROR_MESSAGE);
-                    } catch (Exception ignored2) {}
+                    } catch (Exception dialogEx) {
+                        Log.error(dialogEx);
+                    }
                 }
             });
             if (this.configMenu != null) {
@@ -1987,130 +2056,58 @@ public class MainActivity extends JFrame {
 
     public static void main(String[] args) {
         if (args.length >= 1 && "mcp".equals(args[0])) {
-            // Prefer java -jar (core.Gsl5Main): that class is not a JFrame, so Linux without DISPLAY can start.
             core.Gsl5Main.main(args);
             return;
         }
+        operatorName = System.getProperty("user.name", "operator");
+        isRemoteDb = false;
+        remoteDbUrl = "";
         try {
-            initUi();
-            operatorName = System.getProperty("user.name", "operator");
-            isRemoteDb = false;
-            remoteDbUrl = "";
-            initStatic();
             Class.forName("core.ApplicationContext", true, Thread.currentThread().getContextClassLoader());
-        } catch (Exception e) { Log.error(e); }
+        } catch (Exception e) {
+            Log.error(e);
+        }
         GodzillaObjectInputFilter.installObjectInputFilter();
-        MainActivity activity = new MainActivity();
-        mainActivityFrame = activity.getJFrame();
+        SwingUtilities.invokeLater(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    initUi();
+                    initStatic();
+                } catch (Exception e) {
+                    Log.error(e);
+                }
+                MainActivity activity = new MainActivity();
+                mainActivityFrame = activity.getJFrame();
+            }
+        });
     }
-
 
     private static void ensureDefaultData() {
-        try {
-            java.lang.reflect.Field f = Db.class.getDeclaredField("dbConn");
-            f.setAccessible(true);
-            java.sql.Connection c = (java.sql.Connection) f.get(null);
-            if (c == null) return;
-            // Check if shell table is empty (fresh database)
-            java.sql.Statement s = c.createStatement();
-            java.sql.ResultSet rs = s.executeQuery("SELECT COUNT(*) FROM shell");
-            rs.next();
-            int count = rs.getInt(1);
-            rs.close(); s.close();
-            if (count > 0) return;
-            // Insert default demo shell
-            String id = java.util.UUID.randomUUID().toString();
-            String now = new java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss").format(new java.util.Date());
-            java.sql.PreparedStatement ps = c.prepareStatement(
-                "INSERT INTO shell(id,url,password,secretKey,payload,cryption,encoding,headers,reqLeft,reqRight,connTimeout,readTimeout,proxyType,proxyHost,proxyPort,remark,note,createTime,updateTime) " +
-                "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)");
-            ps.setString(1, id);
-            ps.setString(2, "http://127.0.0.1:8080/1.jsp");
-            ps.setString(3, "pass");
-            ps.setString(4, "key");
-            ps.setString(5, "JavaDynamicPayload");
-            ps.setString(6, "JavaAesBase64");
-            ps.setString(7, "UTF-8");
-            ps.setString(8, "User-Agent: Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:84.0) Gecko/20100101 Firefox/84.0\nAccept: text/html,application/xhtml+xml,application/xml;q=0.9,image/webp,*/*;q=0.8\nAccept-Language: zh-CN,zh;q=0.8,zh-TW;q=0.7,zh-HK;q=0.5,en-US;q=0.3,en;q=0.2");
-            ps.setString(9, "");
-            ps.setString(10, "");
-            ps.setInt(11, 60000);
-            ps.setInt(12, 60000);
-            ps.setString(13, "NO_PROXY");
-            ps.setString(14, "");
-            ps.setString(15, "");
-            ps.setString(16, "Demo Shell");
-            ps.setString(17, "");
-            ps.setString(18, now);
-            ps.setString(19, now);
-            ps.executeUpdate(); ps.close();
-            Log.log("Default demo shell created: http://127.0.0.1:8080/1.jsp");
-        } catch (Exception ignored) {}
+        core.service.DbManagementService.ensureDefaultData();
     }
+
     static String operatorName;
     public static boolean isRemoteDb = false;
     static String remoteDbUrl = "";
 
     private static void swiitchDb(StartupModeDialog.DbConfig cfg) {
         try {
-            java.lang.reflect.Field f = Db.class.getDeclaredField("dbConn");
-            f.setAccessible(true);
-            java.sql.Connection old = (java.sql.Connection) f.get(null);
-            java.sql.Connection c;
-            if (cfg.isPg) {
-                Class.forName("org.postgresql.Driver");
-                c = java.sql.DriverManager.getConnection(cfg.dbPath, cfg.username, cfg.password);
-            } else {
-                c = java.sql.DriverManager.getConnection("jdbc:sqlite:" + cfg.dbPath);
-                try (java.sql.Statement s = c.createStatement()) { s.execute("PRAGMA journal_mode=WAL"); } catch (Exception ignored) {}
-            }
-            isRemoteDb = true;
+            core.service.DbManagementService.switchToConfig(cfg);
+            isRemoteDb = cfg.isPg;
             remoteDbUrl = cfg.dbPath;
-            f.set(null, c);
-            if (old != null && !old.isClosed()) { try { old.close(); } catch (Exception ex) {} }
-            Log.log("Switched Db to: " + cfg.dbPath);
         } catch (Exception e) {
             Log.error(e);
-            javax.swing.JOptionPane.showMessageDialog(null, "DB connect failed: " + e.getMessage());
+            UiAsync.runOnEdt(() -> javax.swing.JOptionPane.showMessageDialog(
+                    UiAsync.resolveParentWindow(null), "DB connect failed: " + e.getMessage()));
         }
     }
 
     private static void ensureAllTables() {
-        try {
-            java.lang.reflect.Field f = Db.class.getDeclaredField("dbConn");
-            f.setAccessible(true);
-            java.sql.Connection c = (java.sql.Connection) f.get(null);
-            if (c == null) return;
-            try (java.sql.Statement s = c.createStatement()) {
-                String idType = "TEXT";
-                String intType = "INTEGER";
-                String autoIncr = isRemoteDb ? "GENERATED BY DEFAULT AS IDENTITY" : "AUTOINCREMENT";
-                s.execute("CREATE TABLE IF NOT EXISTS shell (id " + idType + " PRIMARY KEY, url TEXT NOT NULL, password TEXT NOT NULL, secretKey TEXT NOT NULL, payload TEXT NOT NULL, cryption TEXT NOT NULL, encoding TEXT NOT NULL, headers TEXT, reqLeft TEXT, reqRight TEXT, connTimeout " + intType + " DEFAULT 60000, readTimeout " + intType + " DEFAULT 60000, proxyType TEXT, proxyHost TEXT, proxyPort TEXT, remark TEXT, note TEXT, createTime TEXT, updateTime TEXT)");
-                s.execute("CREATE TABLE IF NOT EXISTS shellEnv (shellId VARCHAR(64) NOT NULL, key VARCHAR(256) NOT NULL, value TEXT, PRIMARY KEY (shellId, key))");
-                s.execute("CREATE TABLE IF NOT EXISTS seting (key VARCHAR(256) PRIMARY KEY, value TEXT)");
-                s.execute("CREATE TABLE IF NOT EXISTS plugin (pluginJarFile VARCHAR(512) PRIMARY KEY)");
-                s.execute("CREATE TABLE IF NOT EXISTS shellGroup (groupId VARCHAR(256) PRIMARY KEY)");
-                s.execute("CREATE TABLE IF NOT EXISTS operation_log (id " + intType + " " + autoIncr + " PRIMARY KEY, username VARCHAR(128) NOT NULL, shell_id VARCHAR(64), action VARCHAR(128) NOT NULL, detail TEXT, create_time TEXT NOT NULL)");
-            }
-        } catch (Exception ignored) {}
+        core.service.DbManagementService.ensureAllTables(isRemoteDb);
     }
 
     public static void logOperation(String shellId, String action, String detail) {
-        if (!isRemoteDb || operatorName == null) return;
-        try {
-            java.lang.reflect.Field f = Db.class.getDeclaredField("dbConn");
-            f.setAccessible(true);
-            java.sql.Connection c = (java.sql.Connection) f.get(null);
-            if (c == null) return;
-            String timeFn = isRemoteDb ? "NOW()" : "datetime('now')";
-            String sql = "INSERT INTO operation_log(username,shell_id,action,detail,create_time) VALUES(?,?,?,?," + timeFn + ")";
-            java.sql.PreparedStatement ps = c.prepareStatement(sql);
-            ps.setString(1, operatorName);
-            ps.setString(2, shellId != null ? shellId : "");
-            ps.setString(3, action);
-            ps.setString(4, detail != null ? detail : "");
-            ps.executeUpdate();
-            ps.close();
-        } catch (Exception ignored) {}
+        core.service.DbManagementService.logOperation(isRemoteDb, operatorName, shellId, action, detail);
     }
 }

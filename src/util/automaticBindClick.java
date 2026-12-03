@@ -46,7 +46,7 @@ public class automaticBindClick {
                 }
             }
         } catch (Exception e) {
-            e.printStackTrace();
+            util.Log.error(e);
         }
     }
 
@@ -114,7 +114,7 @@ public class automaticBindClick {
                     }
                 }
             } catch (Exception e) {
-                e.printStackTrace();
+                util.Log.error(e);
             }
         } catch (Exception e) {
             Log.error(e);

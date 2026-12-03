@@ -71,15 +71,15 @@ public class OperationLogHistoryView extends JPanel {
         detailArea.setEditable(false);
         detailArea.setLineWrap(true);
         detailArea.setWrapStyleWord(true);
-        detailArea.setBackground(new Color(0x0c0c0e));
-        detailArea.setForeground(new Color(0xe4e4e7));
+        detailArea.setBackground(core.ui.ModernUi.UiColors.LOG_BG.get());
+        detailArea.setForeground(core.ui.ModernUi.UiColors.LOG_FG.get());
         detailArea.setCaretColor(new Color(0x64748b));
-        detailArea.setSelectedTextColor(new Color(0xe4e4e7));
-        detailArea.setSelectionColor(new Color(0x8b5cf6));
+        detailArea.setSelectedTextColor(core.ui.ModernUi.UiColors.LOG_FG.get());
+        detailArea.setSelectionColor(core.ui.ModernUi.UiColors.LOG_SELECTION.get());
         detailArea.setBorder(BorderFactory.createEmptyBorder(6, 10, 8, 10));
         detailScroll = new JScrollPane(detailArea);
         detailScroll.setBorder(BorderFactory.createEmptyBorder());
-        detailScroll.getViewport().setBackground(new Color(0x0c0c0e));
+        detailScroll.getViewport().setBackground(core.ui.ModernUi.UiColors.LOG_BG.get());
 
         split = new JSplitPane(JSplitPane.HORIZONTAL_SPLIT, treeScroll, detailScroll);
         split.setResizeWeight(0.28);

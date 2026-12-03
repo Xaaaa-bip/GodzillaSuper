@@ -146,7 +146,7 @@ public class GOptionPane {
         printStream.close();
         textArea.setText(out.toString() + "\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n");
         scrollPane.setHorizontalScrollBarPolicy(32);
-        scrollPane.setPreferredSize(new Dimension(699, 333));
+        scrollPane.setPreferredSize(core.ui.UiAsync.scaledDimension(699, 333));
         showMessageDialog((Component)null, scrollPane, message, ERROR_MESSAGE);
     }
 

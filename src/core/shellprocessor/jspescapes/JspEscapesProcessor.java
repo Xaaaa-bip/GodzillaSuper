@@ -161,7 +161,7 @@ public class JspEscapesProcessor implements ShellProcessor {
 
                 content = sb.toString();
             } catch (Throwable var14) {
-                var14.printStackTrace();
+                util.Log.error(var14);
             }
         } else {
             int escapesIndex = Arrays.binarySearch(METHODS, this.options.escapeMethod);
@@ -170,7 +170,7 @@ public class JspEscapesProcessor implements ShellProcessor {
                     Method method2 = JspEscapesProcessor.class.getMethod(this.options.escapeMethod, String.class);
                     content = (String)method2.invoke(this, targetStr);
                 } catch (Throwable var13) {
-                    var13.printStackTrace();
+                    util.Log.error(var13);
                 }
             }
         }
@@ -240,7 +240,7 @@ public class JspEscapesProcessor implements ShellProcessor {
                 System.arraycopy(ibm037Bytes, 0, combinedBytes, declarationBytes.length, ibm037Bytes.length);
                 byteBuffer = new ByteBuffer(combinedBytes);
             } catch (UnsupportedEncodingException var15) {
-                var15.printStackTrace();
+                util.Log.error(var15);
             }
         }
 

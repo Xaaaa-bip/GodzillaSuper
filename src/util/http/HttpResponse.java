@@ -141,7 +141,7 @@ public class HttpResponse {
                 this.responseCookies = functions.parseResponseCookies(this.headerMap);
             }
         } catch (IOException var8) {
-            var8.printStackTrace();
+            util.Log.error(var8);
         }
 
     }

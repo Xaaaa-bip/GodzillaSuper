@@ -27,7 +27,8 @@ import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
-import java.text.SimpleDateFormat;
+import java.time.LocalDateTime;
+import java.time.format.DateTimeFormatter;
 import java.util.List;
 import java.util.*;
 import java.util.regex.Matcher;
@@ -42,7 +43,7 @@ public final class functions {
     private static final double TOOLSKIT_HEIGHT = 1080.0;
     private static double CURRENT_WIDTH = 1920.0;
     private static double CURRENT_HEIGHT = 1080.0;
-    private static final SimpleDateFormat DATE_FORMAT = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss");
+    private static final DateTimeFormatter DATE_FORMAT = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
     private static final ThreadLocal<SplittableRandom> SplittableRandomLocal = new ThreadLocal();
     public static Unsafe unsafe;
 
@@ -217,7 +218,7 @@ public final class functions {
 
                 strResult = strHexString.toString();
             } catch (NoSuchAlgorithmException var8) {
-                var8.printStackTrace();
+                util.Log.error(var8);
             }
         }
 
@@ -540,7 +541,7 @@ public final class functions {
 
             return var4;
         } catch (Throwable var18) {
-            var18.printStackTrace();
+            util.Log.error(var18);
             return false;
         }
     }
@@ -614,7 +615,7 @@ public final class functions {
 
             result = file.delete();
         } catch (Exception var7) {
-            var7.printStackTrace();
+            util.Log.error(var7);
         }
 
         return result;
@@ -626,7 +627,7 @@ public final class functions {
                 try {
                     cls.getMethod("Tclose", (Class[])null).invoke(object, (Object[])null);
                 } catch (Exception var2) {
-                    var2.printStackTrace();
+                    util.Log.error(var2);
                 }
 
             }
@@ -691,7 +692,7 @@ public final class functions {
                     read += readOneNum;
                 }
             } catch (Throwable var5) {
-                var5.printStackTrace();
+                util.Log.error(var5);
             }
 
             return read == data.length ? data : Arrays.copyOf(data, read);
@@ -983,7 +984,7 @@ public final class functions {
     }
 
     public static String getCurrentTime() {
-        return DATE_FORMAT.format(new Date());
+        return LocalDateTime.now().format(DATE_FORMAT);
     }
 
     public static byte[] base64Encode(byte[] src) {
@@ -1196,7 +1197,7 @@ public final class functions {
             fileOutputStream.close();
             state = true;
         } catch (Exception var14) {
-            var14.printStackTrace();
+            util.Log.error(var14);
         }
 
         return state;
@@ -1474,7 +1475,7 @@ public final class functions {
                     dp.browse(uri);
                 }
             } catch (Exception var3) {
-                var3.printStackTrace();
+                util.Log.error(var3);
             }
         }
 

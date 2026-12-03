@@ -94,9 +94,9 @@ public class FileDialog2 extends JDialog {
             }
         });
 
-        this.setMinimumSize(new Dimension(640, 160));
+        this.setMinimumSize(core.ui.UiAsync.scaledDimension(640, 160));
         functions.setWindowSize(this, 720, 170);
-        this.setLocationRelativeTo(owner);
+        this.setLocationRelativeTo(owner != null ? owner : core.ui.UiAsync.resolveParentWindow(null));
         this.setDefaultCloseOperation(2);
         EasyI18N.installObject(this);
         this.setVisible(true);

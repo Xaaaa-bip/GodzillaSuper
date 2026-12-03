@@ -19,8 +19,12 @@ public final class BusyCursor {
 
     public static void push(final Component c) {
         if (DEPTH.incrementAndGet() == 1 && c != null) {
-            previous = c.getCursor();
-            c.setCursor(Cursor.getPredefinedCursor(Cursor.WAIT_CURSOR));
+            UiAsync.runOnEdt(new Runnable() {
+                public void run() {
+                    previous = c.getCursor();
+                    c.setCursor(Cursor.getPredefinedCursor(Cursor.WAIT_CURSOR));
+                }
+            });
         }
     }
 
@@ -28,7 +32,11 @@ public final class BusyCursor {
         if (DEPTH.decrementAndGet() <= 0) {
             DEPTH.set(0);
             if (c != null) {
-                c.setCursor(previous);
+                UiAsync.runOnEdt(new Runnable() {
+                    public void run() {
+                        c.setCursor(previous);
+                    }
+                });
             }
         }
     }
@@ -46,23 +54,13 @@ public final class BusyCursor {
     /** 后台执行 body，完成后回到 EDT 执行 done（可为 null）。异常记日志，不静默丢。 */
     public static void runAsync(final Component c, final Runnable body, final Runnable done) {
         push(c);
-        new Thread(new Runnable() {
+        UiAsync.submit(body, new Runnable() {
             public void run() {
-                try {
-                    body.run();
-                } catch (Throwable t) {
-                    util.Log.error(t);
-                } finally {
-                    SwingUtilities.invokeLater(new Runnable() {
-                        public void run() {
-                            pop(c);
-                            if (done != null) {
-                                done.run();
-                            }
-                        }
-                    });
+                pop(c);
+                if (done != null) {
+                    done.run();
                 }
             }
-        }, "gsl5-busy").start();
+        }, null);
     }
 }

@@ -17,6 +17,7 @@ public class NewCmd extends shells.plugins.generic.NewCmd {
             loader.init(this.shellEntity);
             return loader;
         } catch (Throwable t) {
+            util.Log.error(t);
             return null;
         }
     }

@@ -135,10 +135,10 @@ public class PostExPluginHub extends JPanel {
         });
 
         JScrollPane left = new JScrollPane(tree);
-        left.setPreferredSize(new Dimension(168, 200));
-        left.setMinimumSize(new Dimension(120, 80));
+        left.setPreferredSize(core.ui.UiAsync.scaledDimension(168, 200));
+        left.setMinimumSize(core.ui.UiAsync.scaledDimension(120, 80));
         JSplitPane split = new JSplitPane(JSplitPane.HORIZONTAL_SPLIT, left, cards);
-        split.setDividerLocation(168);
+        split.setDividerLocation(core.ui.UiAsync.scaledPx(168));
         split.setResizeWeight(0);
         add(split, BorderLayout.CENTER);
         ((CardLayout) cards.getLayout()).show(cards, "_empty");

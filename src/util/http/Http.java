@@ -1,8 +1,3 @@
-//
-// Source code recreated from a .class file by IntelliJ IDEA
-// (powered by FernFlower decompiler)
-//
-
 package util.http;
 
 import core.ApplicationContext;
@@ -22,6 +17,7 @@ import java.util.LinkedHashMap;
 import java.util.LinkedList;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.TimeUnit;
 import javax.net.ssl.HostnameVerifier;
@@ -36,16 +32,36 @@ import javax.net.ssl.X509ExtendedTrustManager;
 import javax.net.ssl.X509TrustManager;
 import okhttp3.ConnectionPool;
 import okhttp3.Headers;
+import okhttp3.MediaType;
 import okhttp3.OkHttpClient;
 import okhttp3.Request;
 import okhttp3.RequestBody;
 import okhttp3.Response;
 import okhttp3.ResponseBody;
-import okhttp3.MediaType;
 import okio.BufferedSink;
+import util.Log;
 
+/**
+ * HTTP client transport.
+ * - Scopes custom SSL configuration strictly to this class's connections without
+ *   overriding JVM-global HttpsURLConnection defaults.
+ * - Reuses a shared OkHttpClient (shared ConnectionPool + Dispatcher) and caches
+ *   lightweight derived builders keyed by (proxy, sslSocketFactory, timeouts).
+ */
 public class Http {
     private static final HostnameVerifier hostnameVerifier = new TrustAnyHostnameVerifier();
+    private static final X509TrustManager SCOPED_TRUST_MANAGER = new miTM();
+    private static final SSLSocketFactory SCOPED_SSL_SOCKET_FACTORY = createScopedSslSocketFactory();
+    private static final OkHttpClient SHARED_OKHTTP_CLIENT = createSharedOkHttpClient();
+    private static final int CLIENT_CACHE_MAX_SIZE = 64;
+    private static final LinkedHashMap<ClientCacheKey, OkHttpClient> CLIENT_CACHE =
+            new LinkedHashMap<ClientCacheKey, OkHttpClient>(32, 0.75f, true) {
+                @Override
+                protected boolean removeEldestEntry(Map.Entry<ClientCacheKey, OkHttpClient> eldest) {
+                    return size() > CLIENT_CACHE_MAX_SIZE;
+                }
+            };
+
     private final Proxy proxy;
     private final ShellEntity shellContext;
     private CookieManager cookieManager;
@@ -61,10 +77,115 @@ public class Http {
         this.setSslSocketFactory(shellContext.getClientCertAuthSSLSocketFactory());
     }
 
+    private static SSLSocketFactory createScopedSslSocketFactory() {
+        try {
+            SSLContext sc = SSLContext.getInstance("TLS");
+            sc.init((KeyManager[]) null, new TrustManager[]{SCOPED_TRUST_MANAGER}, new SecureRandom());
+            return sc.getSocketFactory();
+        } catch (Exception e) {
+            Log.error(e);
+            return null;
+        }
+    }
+
+    private static OkHttpClient createSharedOkHttpClient() {
+        OkHttpClient.Builder builder = new OkHttpClient.Builder()
+                .connectionPool(new ConnectionPool(32, 2, TimeUnit.MINUTES))
+                .followRedirects(false)
+                .followSslRedirects(false)
+                .hostnameVerifier(hostnameVerifier);
+        if (SCOPED_SSL_SOCKET_FACTORY != null) {
+            builder.sslSocketFactory(SCOPED_SSL_SOCKET_FACTORY, SCOPED_TRUST_MANAGER);
+        }
+        final OkHttpClient client = builder.build();
+        Runtime.getRuntime().addShutdownHook(new Thread(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    client.connectionPool().evictAll();
+                    client.dispatcher().executorService().shutdownNow();
+                } catch (Throwable ignored) {
+                }
+            }
+        }, "gsl5-okhttp-shutdown"));
+        return client;
+    }
+
+    private static OkHttpClient resolveOkHttpClient(Proxy proxy, SSLSocketFactory socketFactory, int connTimeOut, int readTimeOut) {
+        Proxy effectiveProxy = proxy != null ? proxy : Proxy.NO_PROXY;
+        SSLSocketFactory effectiveSf = socketFactory != null ? socketFactory : SCOPED_SSL_SOCKET_FACTORY;
+        int effConn = Math.max(0, connTimeOut);
+        int effRead = Math.max(0, readTimeOut);
+        ClientCacheKey key = new ClientCacheKey(effectiveProxy, effectiveSf, effConn, effRead);
+        synchronized (CLIENT_CACHE) {
+            OkHttpClient cached = CLIENT_CACHE.get(key);
+            if (cached != null) {
+                return cached;
+            }
+        }
+        OkHttpClient.Builder builder = SHARED_OKHTTP_CLIENT.newBuilder()
+                .proxy(effectiveProxy);
+        if (effectiveSf != null && effectiveSf != SCOPED_SSL_SOCKET_FACTORY) {
+            builder.sslSocketFactory(effectiveSf, SCOPED_TRUST_MANAGER);
+        }
+        if (effConn > 0) {
+            builder.connectTimeout((long) effConn, TimeUnit.MILLISECONDS);
+        }
+        if (effRead > 0) {
+            builder.readTimeout((long) effRead, TimeUnit.MILLISECONDS);
+            builder.writeTimeout((long) effRead, TimeUnit.MILLISECONDS);
+        }
+        OkHttpClient derived = builder.build();
+        synchronized (CLIENT_CACHE) {
+            CLIENT_CACHE.put(key, derived);
+        }
+        return derived;
+    }
+
+    public static OkHttpClient getSharedOkHttpClient() {
+        return SHARED_OKHTTP_CLIENT;
+    }
+
+    public static int getCachedOkHttpClientCount() {
+        synchronized (CLIENT_CACHE) {
+            return CLIENT_CACHE.size();
+        }
+    }
+
+    private static final class ClientCacheKey {
+        final Proxy proxy;
+        final SSLSocketFactory sf;
+        final int connTimeOut;
+        final int readTimeOut;
+
+        ClientCacheKey(Proxy proxy, SSLSocketFactory sf, int connTimeOut, int readTimeOut) {
+            this.proxy = proxy;
+            this.sf = sf;
+            this.connTimeOut = connTimeOut;
+            this.readTimeOut = readTimeOut;
+        }
+
+        @Override
+        public boolean equals(Object o) {
+            if (this == o) return true;
+            if (!(o instanceof ClientCacheKey)) return false;
+            ClientCacheKey that = (ClientCacheKey) o;
+            return connTimeOut == that.connTimeOut
+                    && readTimeOut == that.readTimeOut
+                    && Objects.equals(proxy, that.proxy)
+                    && sf == that.sf;
+        }
+
+        @Override
+        public int hashCode() {
+            return Objects.hash(proxy, System.identityHashCode(sf), connTimeOut, readTimeOut);
+        }
+    }
+
     public HttpResponse SendHttpConn(String urlString, String method, LinkedHashMap<String, LinkedList<String>> header, byte[] requestData, int connTimeOut, int readTimeOut, Proxy proxy) {
         try {
             URL url = new URL(urlString);
-            HttpURLConnection httpConn = (HttpURLConnection)url.openConnection(proxy);
+            HttpURLConnection httpConn = (HttpURLConnection) url.openConnection(proxy);
             httpConn.setInstanceFollowRedirects(false);
             if (!"GET".equalsIgnoreCase(method)) {
                 if (this.isChunked()) {
@@ -75,9 +196,11 @@ public class Http {
             }
 
             if (httpConn instanceof HttpsURLConnection) {
-                ((HttpsURLConnection)httpConn).setHostnameVerifier(hostnameVerifier);
-                if (this.sslSocketFactory != null) {
-                    ((HttpsURLConnection)httpConn).setSSLSocketFactory(this.sslSocketFactory);
+                HttpsURLConnection httpsConn = (HttpsURLConnection) httpConn;
+                httpsConn.setHostnameVerifier(hostnameVerifier);
+                SSLSocketFactory sf = this.sslSocketFactory != null ? this.sslSocketFactory : SCOPED_SSL_SOCKET_FACTORY;
+                if (sf != null) {
+                    httpsConn.setSSLSocketFactory(sf);
                 }
             }
 
@@ -92,7 +215,7 @@ public class Http {
             }
 
             httpConn.setRequestMethod(method.toUpperCase());
-            LinkedHashMap<String, LinkedList<String>> headerMap = (LinkedHashMap)ApplicationContext.getGloballHttpHeaderX().clone();
+            LinkedHashMap<String, LinkedList<String>> headerMap = (LinkedHashMap) ApplicationContext.getGloballHttpHeaderX().clone();
             headerMap.putAll(header);
             addHttpHeader(httpConn, headerMap);
             if (httpConn.getDoOutput()) {
@@ -101,47 +224,24 @@ public class Http {
             }
 
             return new HttpResponse(httpConn, this.shellContext, this.getUri(), this.getCookieManager());
-        } catch (Exception var11) {
-            var11.printStackTrace();
-            throw new RuntimeException(var11.getMessage());
+        } catch (Exception e) {
+            Log.error(e);
+            throw new RuntimeException(e.getMessage(), e);
         }
     }
 
     public HttpResponse SendOkHttpConn(String urlString, String method, LinkedHashMap<String, LinkedList<String>> header, byte[] requestData, int connTimeOut, int readTimeOut, Proxy proxy) {
         try {
-            OkHttpClient.Builder clientBuilder = new OkHttpClient.Builder();
-            clientBuilder.followRedirects(false);
-            clientBuilder.followSslRedirects(false);
-            clientBuilder.hostnameVerifier(hostnameVerifier);
-            if (proxy != null) {
-                clientBuilder.proxy(proxy);
-            }
             URL url = new URL(urlString);
             String host = url.getHost();
             int port = url.getPort();
             if (port != -1) {
                 host += ":" + port;
             }
-            X509TrustManager trustManager = new miTM();
-            SSLSocketFactory socketFactory = this.sslSocketFactory;
-            if (socketFactory == null) {
-                SSLContext sslContext = SSLContext.getInstance("TLS");
-                sslContext.init((KeyManager[])null, new TrustManager[]{trustManager}, new SecureRandom());
-                socketFactory = sslContext.getSocketFactory();
-            }
-            clientBuilder.sslSocketFactory(socketFactory, trustManager);
 
-            if (connTimeOut > 0) {
-                clientBuilder.connectTimeout((long)connTimeOut, TimeUnit.MILLISECONDS);
-            }
-            if (readTimeOut > 0) {
-                clientBuilder.readTimeout((long)readTimeOut, TimeUnit.MILLISECONDS);
-                clientBuilder.writeTimeout((long)readTimeOut, TimeUnit.MILLISECONDS);
-            }
-            // close the TCP connection right after each request (no keep-alive reuse)
-            clientBuilder.connectionPool(new ConnectionPool(0, 1, TimeUnit.MILLISECONDS));
+            OkHttpClient client = resolveOkHttpClient(proxy, this.sslSocketFactory, connTimeOut, readTimeOut);
 
-            LinkedHashMap<String, LinkedList<String>> headerMap = (LinkedHashMap)ApplicationContext.getGloballHttpHeaderX().clone();
+            LinkedHashMap<String, LinkedList<String>> headerMap = (LinkedHashMap) ApplicationContext.getGloballHttpHeaderX().clone();
             headerMap.putAll(header);
 
             Request.Builder requestBuilder = new Request.Builder();
@@ -149,18 +249,18 @@ public class Http {
             requestBuilder.url(urlString);
 
             Iterator<String> names = headerMap.keySet().iterator();
-            while(names.hasNext()) {
-                String name = (String)names.next();
+            while (names.hasNext()) {
+                String name = names.next();
                 if (name != null && !name.equalsIgnoreCase("Content-Length")) {
-                    LinkedList<String> values = (LinkedList)headerMap.get(name);
+                    LinkedList<String> values = headerMap.get(name);
                     if (values != null && !values.isEmpty()) {
-                        requestBuilder.header(name, (String)values.getFirst());
+                        requestBuilder.header(name, values.getFirst());
                         Iterator<String> it = values.iterator();
                         if (it.hasNext()) {
                             it.next();
                         }
-                        while(it.hasNext()) {
-                            requestBuilder.addHeader(name, (String)it.next());
+                        while (it.hasNext()) {
+                            requestBuilder.addHeader(name, it.next());
                         }
                     }
                 }
@@ -171,18 +271,21 @@ public class Http {
                 requestBuilder.get();
             } else {
                 String contentTypeHeader = getFirstHeaderValueIgnoreCase(headerMap, "Content-Type");
-                MediaType mediaType = contentTypeHeader != null && !contentTypeHeader.isEmpty() ? MediaType.parse(contentTypeHeader) : null;
+                final MediaType mediaType = contentTypeHeader != null && !contentTypeHeader.isEmpty() ? MediaType.parse(contentTypeHeader) : null;
                 final byte[] data = requestData != null ? requestData : new byte[0];
                 final boolean chunkedBody = this.isChunked();
                 RequestBody body = new RequestBody() {
+                    @Override
                     public MediaType contentType() {
                         return mediaType;
                     }
 
+                    @Override
                     public long contentLength() {
-                        return chunkedBody ? -1L : (long)data.length;
+                        return chunkedBody ? -1L : (long) data.length;
                     }
 
+                    @Override
                     public void writeTo(BufferedSink sink) throws java.io.IOException {
                         if (data.length > 0) {
                             sink.write(data);
@@ -192,134 +295,92 @@ public class Http {
                 requestBuilder.method(methodUpper, body);
             }
 
-            OkHttpClient client = clientBuilder.build();
             try (Response response = client.newCall(requestBuilder.build()).execute()) {
                 Headers respHeaders = response.headers();
-                LinkedHashMap<String, List<String>> responseHeaderMap = new LinkedHashMap();
-                LinkedList<String> statusList = new LinkedList();
+                LinkedHashMap<String, List<String>> responseHeaderMap = new LinkedHashMap<String, List<String>>();
+                LinkedList<String> statusList = new LinkedList<String>();
                 statusList.add("HTTP/1.1 " + response.code() + " " + response.message());
-                responseHeaderMap.put((String)null, statusList);
+                responseHeaderMap.put((String) null, statusList);
                 Set<String> headerNames = respHeaders.names();
-                Iterator<String> hn = headerNames.iterator();
-
-                while(hn.hasNext()) {
-                    String name = (String)hn.next();
-                    List<String> values = respHeaders.values(name);
-                    responseHeaderMap.put(name, values);
+                for (String name : headerNames) {
+                    responseHeaderMap.put(name, respHeaders.values(name));
                 }
 
                 ResponseBody responseBody = response.body();
                 byte[] result = responseBody != null ? responseBody.bytes() : new byte[0];
                 return new HttpResponse(result, responseHeaderMap, response.code(), this.shellContext, this.getUri(), this.getCookieManager(), response.header("Content-Encoding"));
-            } finally {
-                client.dispatcher().executorService().shutdown();
-                client.connectionPool().evictAll();
             }
-        } catch (Exception var24) {
-            var24.printStackTrace();
-            throw new RuntimeException(var24.getMessage());
+        } catch (Exception e) {
+            Log.error(e);
+            throw new RuntimeException(e.getMessage(), e);
         }
     }
 
     public static void addHttpHeader(HttpURLConnection connection, LinkedHashMap<String, LinkedList<String>> headerMap) {
         if (headerMap != null) {
-            Iterator<String> names = headerMap.keySet().iterator();
-            String name = "";
+            for (Map.Entry<String, LinkedList<String>> entry : headerMap.entrySet()) {
+                String name = entry.getKey();
+                LinkedList<String> list = entry.getValue();
+                if (list == null || list.isEmpty()) continue;
+                Iterator<String> values = list.iterator();
+                connection.setRequestProperty(name, values.next());
 
-            while(names.hasNext()) {
-                name = (String)names.next();
-                Iterator<String> values = ((LinkedList)headerMap.get(name)).iterator();
-                connection.setRequestProperty(name, (String)values.next());
-
-                while(values.hasNext()) {
+                while (values.hasNext()) {
                     try {
-                        connection.addRequestProperty(name, (String)values.next());
-                    } catch (Exception var6) {
+                        connection.addRequestProperty(name, values.next());
+                    } catch (Exception e) {
+                        Log.error(e);
                     }
                 }
             }
         }
-
     }
 
     public static void addHttpHeader(HttpURLConnection connection, Map<String, String> headerMap) {
         if (headerMap != null) {
-            Iterator<String> names = headerMap.keySet().iterator();
-            String name = "";
-
-            while(names.hasNext()) {
-                name = (String)names.next();
-                connection.setRequestProperty(name, (String)headerMap.get(name));
+            for (Map.Entry<String, String> entry : headerMap.entrySet()) {
+                connection.setRequestProperty(entry.getKey(), entry.getValue());
             }
         }
-
     }
 
     private static String getFirstHeaderValueIgnoreCase(LinkedHashMap<String, LinkedList<String>> headerMap, String headerName) {
         if (headerMap == null) {
             return null;
-        } else {
-            Iterator<String> names = headerMap.keySet().iterator();
-            while(names.hasNext()) {
-                String name = (String)names.next();
-                if (name != null && name.equalsIgnoreCase(headerName)) {
-                    LinkedList<String> values = (LinkedList)headerMap.get(name);
-                    return values != null && !values.isEmpty() ? (String)values.getFirst() : null;
-                }
+        }
+        for (Map.Entry<String, LinkedList<String>> entry : headerMap.entrySet()) {
+            String name = entry.getKey();
+            if (name != null && name.equalsIgnoreCase(headerName)) {
+                LinkedList<String> values = entry.getValue();
+                return values != null && !values.isEmpty() ? values.getFirst() : null;
             }
-
-            return null;
         }
-    }
-
-    private static void trustAllHttpsCertificates() {
-        try {
-            TrustManager[] trustAllCerts = new TrustManager[1];
-            TrustManager tm = new miTM();
-            trustAllCerts[0] = tm;
-            SSLContext sc = SSLContext.getInstance("SSL");
-            sc.init((KeyManager[])null, trustAllCerts, new SecureRandom());
-            HttpsURLConnection.setDefaultSSLSocketFactory(sc.getSocketFactory());
-            SSLContext sc2 = SSLContext.getInstance("TLS");
-            sc2.init((KeyManager[])null, trustAllCerts, new SecureRandom());
-            HttpsURLConnection.setDefaultSSLSocketFactory(sc2.getSocketFactory());
-        } catch (Exception var4) {
-            var4.printStackTrace();
-        }
-
+        return null;
     }
 
     public synchronized URI getUri() {
         if (this.uri == null) {
             try {
                 this.uri = URI.create(this.shellContext.getUrl());
-            } catch (Exception var2) {
-                var2.printStackTrace();
+            } catch (Exception e) {
+                Log.error(e);
             }
         }
-
         return this.uri;
     }
 
     public synchronized CookieManager getCookieManager() {
         if (this.cookieManager == null) {
             this.cookieManager = new CookieManager();
-
             try {
-                LinkedList<String> cookieList = (LinkedList)this.shellContext.getHeaders().get("Cookie");
+                LinkedList<String> cookieList = (LinkedList) this.shellContext.getHeaders().get("Cookie");
                 if (cookieList == null) {
-                    cookieList = (LinkedList)this.shellContext.getHeaders().get("cookie");
+                    cookieList = (LinkedList) this.shellContext.getHeaders().get("cookie");
                 }
-
                 if (cookieList != null) {
-                    String cookieStr = (String)cookieList.getFirst();
+                    String cookieStr = cookieList.getFirst();
                     if (cookieStr != null) {
-                        String[] cookies = cookieStr.split(";");
-                        String[] var4 = cookies;
-                        int var5 = cookies.length;
-
-                        for(int var6 = 0; var6 < var5; ++var6) {
-                            String cookieStr2 = var4[var6];
+                        for (String cookieStr2 : cookieStr.split(";")) {
                             String[] cookieAtt = cookieStr2.split("=");
                             if (cookieAtt.length == 2) {
                                 HttpCookie httpCookie = new HttpCookie(cookieAtt[0], cookieAtt[1]);
@@ -328,11 +389,10 @@ public class Http {
                         }
                     }
                 }
-            } catch (Exception var10) {
-                var10.printStackTrace();
+            } catch (Exception e) {
+                Log.error(e);
             }
         }
-
         return this.cookieManager;
     }
 
@@ -362,10 +422,6 @@ public class Http {
 
     public void setSslSocketFactory(SSLSocketFactory sslSocketFactory) {
         this.sslSocketFactory = sslSocketFactory;
-    }
-
-    static {
-        trustAllHttpsCertificates();
     }
 
     public static class TrustAnyHostnameVerifier implements HostnameVerifier {

@@ -40,6 +40,11 @@
 | MCP 插件工具 | `@McpTool` 注解机制，插件方法自动注册为 MCP 工具：提权（TH_TOOLS）、凭据抓取（Mimikatz）、杀软识别、OA 信息等 10 个工具，全部内存加载不落盘 |
 | MCP 通用插件驱动 / 异步任务 | `plugin_invoke` 反射驱动任意插件，无需逐个封装；`mcp_task_start` → `poll` / `cancel` 把扫描与长耗时操作转为后台任务 |
 | MCP 内网横向 | 以已控 shell 为跳板：情报采集 → 目标侧扫描 → 口令喷洒 → 多协议（SMB / WinRM / SSH / MSSQL / Redis）横向执行 → 工具投递，流量不出网 |
+| 土豆提权（potato_tool） | 11 种土豆合并入口：EfsPotato / DeadPotato / GodPotato / SigmaPotato / SharpEfsPotato / PrintSpoofer / JuicyPotatoNG / CoercedPotato / PetitPotam / BadPotato / SweetPotato；原生三种源码编译并内存注入，自动尝试 |
+| 进程内凭据（mimikatz） | 零 CreateProcess：GodPotato → SharpEfsPotato(EFSRPC) → Spooler(MS-RPRN 复刻) → PrintNotify → SweetPotato 令牌通道链；自动检测 RunAsPPL/Credential Guard，sekurlsa 被拒时自动回退 lsadump::sam/cache/secrets |
+| BOF / 反射 DLL | `BofLoader` 支持 x64/x86 COFF（IAT 槽、重定位、Beacon API 垫片，按需 include）；「反射 DLL」页支持原生 PE 手动映射（DllMain/导出）与 .NET Assembly.Load |
+| Java 内存凭据扫描 | `MemCredScan`：dumpHeap 后扫描 JDBC/Redis/Mongo URI、password/token/secret、AKIA、私钥等；分块+缩进字段输出、默认脱敏、临时 hprof 用完即删 |
+| MCP 大文件下载 | `file_download_local` 超过阈值自动分块（默认 1MB）× 并行下载，带重试、进度上报与完整性校验，支持 `async=true` 后台任务 |
 | 自定义界面配色 | 「界面效果」顶级菜单：表格 / 选中 / 状态栏 / 日志 12 个色项取色器即改，恢复默认一键回退 |
 | 存活扫描 | 菜单「攻击 → 存活扫描」批量检测分组内 Shell 存活状态；另有批量连接测试 |
 | 客户端证书认证 | Shell 支持双向 TLS：客户端证书路径 + 证书密码，适配要求客户端证书的目标 |
@@ -122,6 +127,16 @@ gsl/
 ---
 
 ## 更新日志
+
+### 2026-12-03（dev）
+- **potato_tool 提权插件（新）**：11 种土豆合并为一个入口，自动尝试顺序 EfsPotato → DeadPotato → GodPotato → SigmaPotato → SharpEfsPotato → PrintSpoofer → JuicyPotatoNG → CoercedPotato → PetitPotam → BadPotato → SweetPotato → 柠檬；PrintSpoofer / JuicyPotatoNG / CoercedPotato 由源码编译并支持内存注入（不落 exe）
+- **进程内 mimikatz（新）**：`MimikatzInProc` 反射映射 powerkatz，令牌来源按 GodPotato → SharpEfsPotato(EFSRPC) → Spooler(MS-RPRN 复刻) → PrintNotify → SweetPotato 降级；MS-RPRN 以 PrintSpoofer 同源 MIDL 桩编成可内存映射的 `GslnRprn.dll`；powerkatz 升级到 2024-05 构建并兼容 `entrypoint` 导出
+- **LSA 保护处理**：运行前检测 RunAsPPL / RunAsPPLBoot / LsaCfgFlags / Credential Guard / HVCI 并实测 lsass 句柄；受保护且命令含 `sekurlsa::` 时自动追加 `lsadump::sam / cache / secrets`，运行后出现 `kuhl_m_sekurlsa_acquireLSA` 同样自动回退
+- **BOF 加载器 `BofLoader.dll`（新）**：x64 / x86 COFF 解析（IAT 槽、addend 重定位、DLL$函数符号、`_go`/`__chkstk`），Beacon API 垫片（Output/Printf/Data*/Format*/IsAdmin/VirtualAlloc 等）；「BOF」页按需 include，参数支持 `类型:值`（s/w/i/h/b）
+- **反射 DLL 页（新）**：potato_tool 第三个页签，原生 DLL 手工映射 + DllMain + 可选导出（含 `ReflectiveLoader` 三参）或 .NET `Assembly.Load` + 入口点/`类型.方法`，控制台输出回显
+- **MCP 大文件下载**：`file_download_local` 超过 `onceBigFileDownloadByteNum` 自动分块、按 `bigFileDownloadThreadNum` 并行（上限 16），每块重试、进度事件、末尾完整性校验；支持 `async=true`
+- **Java 内存凭据扫描 `MemCredScan`（新）**：Java 载荷插件，`HotSpotDiagnosticMXBean.dumpHeap` 后用 ISO-8859-1 与 UTF-16LE 双通道流式扫描，覆盖 JDBC/Redis/Mongo/MySQL/Postgres URI、password/token/secret/api key、AKIA、私钥头；输出按来源分块展示（`[n] 来源 / name / value`），默认脱敏、去重、上限 200 条，临时 hprof 用完即删；支持宽松模式与自定义正则
+- **修**：`include` 同名类缓存导致目标端跑旧版本的问题——插件改用带版本号的 include key
 
 ### 未发布（dev 分支，2026-11-26）
 - **MCP：Streamable HTTP 端点 `/mcp`**：单端点 JSON-RPC，兼容新老所有 MCP 客户端；`initialize` 回显客户端 `protocolVersion`（新版客户端不再因固定旧版本号中断握手）、返回 `Mcp-Session-Id`、notification 返回 202、GET 开 SSE 流、DELETE 结束会话。原 `/sse` + `/message` 原样保留

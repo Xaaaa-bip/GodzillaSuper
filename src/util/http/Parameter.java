@@ -154,7 +154,7 @@ public class Parameter implements Serializable {
             stringBuffer.close();
             inputStream.close();
         } catch (Exception var8) {
-            var8.printStackTrace();
+            util.Log.error(var8);
         }
 
         return resParameter.hashMap.size() > 0 ? resParameter : null;
@@ -190,7 +190,7 @@ public class Parameter implements Serializable {
                 outputStream.write(functions.intToBytes(value.length));
                 outputStream.write(value);
             } catch (Exception var6) {
-                var6.printStackTrace();
+                util.Log.error(var6);
             }
         }
 

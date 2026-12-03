@@ -339,7 +339,7 @@ java -jar bin/gsl5.jar mcp 192.168.1.10:9123
 然后在 Claude / Codex 的 MCP 配置中添加（详见 [MCP 服务](#mcp-服务ai-操控)）。
 
 ### 4. 下载预编译 Release
-- **3.1.8.2（最新）**：potato_tool 全量土豆 + 进程内 mimikatz（通道链/LSA 保护回退）+ BOF 加载器（x64/x86）+ 反射 DLL 页 + MCP 大文件分块下载 + Java 内存凭据扫描；体积 87MB → 66MB — [Release](https://github.com/Xaaaa-bip/GodzillaSuper/releases/tag/3.1.8.2) · [jar](https://github.com/Xaaaa-bip/GodzillaSuper/releases/download/3.1.8.2/gsl5.jar)
+- **3.1.8.2（最新）**：potato_tool 全量土豆 + 进程内 mimikatz（通道链/LSA 保护回退）+ BOF 加载器（x64/x86）+ 反射 DLL 页 + MCP 大文件分块下载 + Java 内存凭据扫描；体积 87MB → 74MB（仅去掉重复 qqwry.ipdb，sqlite 平台原生库全部保留） — [Release](https://github.com/Xaaaa-bip/GodzillaSuper/releases/tag/3.1.8.2) · [jar](https://github.com/Xaaaa-bip/GodzillaSuper/releases/download/3.1.8.2/gsl5.jar)
 - **3.1.8.1**：内存马 `tomcat.jar` + PHP 超级终端/数据库编码修复 + 生成后缀 `.null` 修复 + 界面调优（移除 NodeJS 载荷） — [Release](https://github.com/Xaaaa-bip/GodzillaSuper/releases/tag/3.1.8.1) · [jar](https://github.com/Xaaaa-bip/GodzillaSuper/releases/download/3.1.8.1/gsl5.jar)
 - **3.1.8**：JDK 6–17 全兼容 + 达梦/人大金仓内置 + PHP 无 exec 命令执行 + C2 容器链（PNG/GIF/PDF）修复 + C# 载荷对抗升级 + 界面与快捷键改版 — [Release](https://github.com/Xaaaa-bip/GodzillaSuper/releases/tag/3.1.8) · [jar](https://github.com/Xaaaa-bip/GodzillaSuper/releases/download/3.1.8/gsl5.jar)
 - **3.1.7.1**：生成窗口免弹窗 + 综合插件乱码修复 + 文件管理执行/防连点 + MCP 数据库工具 — [Release](https://github.com/Xaaaa-bip/GodzillaSuper/releases/tag/3.1.7.1) · [jar](https://github.com/Xaaaa-bip/GodzillaSuper/releases/download/3.1.7.1/gsl5.jar)

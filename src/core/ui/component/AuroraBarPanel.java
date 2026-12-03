@@ -3,6 +3,7 @@ package core.ui.component;
 import core.ui.ModernUi;
 import java.awt.BorderLayout;
 import java.awt.Color;
+import java.awt.Frame;
 import java.awt.Graphics;
 import java.awt.Graphics2D;
 import java.awt.LinearGradientPaint;
@@ -17,6 +18,8 @@ import javax.swing.Timer;
 
 /**
  * Animated multi-stop gradient strip (aurora / iridescent) for status bar and log header.
+ * Automatically binds/unbinds window lifecycle listeners via addNotify/removeNotify and
+ * pauses animation when minimized/iconified or removed from display hierarchy.
  */
 public class AuroraBarPanel extends JPanel {
 
@@ -29,14 +32,13 @@ public class AuroraBarPanel extends JPanel {
 
     private static final Color HEADER_SOLID = new Color(0xf4f4f5);
 
-    private static final Color[] STATUS_COLORS = {
-            new Color(0x1e293b),
-            new Color(0x273549),
-            new Color(0x1e293b),
-            new Color(0x273549),
-            new Color(0x1e293b),
-            new Color(0x273549)
-    };
+    /** 状态条极光色对：以用户状态栏底色为基调，第二色略提亮。 */
+    private static Color[] statusColors() {
+        Color a = ModernUi.statusBarBackground();
+        Color b = a.brighter();
+        return new Color[]{a, b, a, b, a, b};
+    }
+
     private static final Color[] HEADER_COLORS = {
             new Color(0xf4f4f5),
             new Color(0xefefef),
@@ -50,7 +52,34 @@ public class AuroraBarPanel extends JPanel {
     private float phase;
     private Timer timer;
     private boolean auroraEnabled = true;
-    private boolean windowStopHookInstalled;
+    private boolean animationRequested = false;
+    private boolean windowIconified = false;
+    private Window attachedWindow;
+    private final WindowAdapter windowLifecycleListener = new WindowAdapter() {
+        @Override
+        public void windowClosed(WindowEvent e) {
+            stopAuroraAnimation();
+        }
+
+        @Override
+        public void windowClosing(WindowEvent e) {
+            stopAuroraAnimation();
+        }
+
+        @Override
+        public void windowIconified(WindowEvent e) {
+            windowIconified = true;
+            pauseTimerOnly();
+        }
+
+        @Override
+        public void windowDeiconified(WindowEvent e) {
+            windowIconified = false;
+            if (auroraEnabled && animationRequested && isDisplayable()) {
+                ensureTimerRunning();
+            }
+        }
+    };
 
     public AuroraBarPanel(Variant variant) {
         super(new BorderLayout(0, 0));
@@ -75,51 +104,90 @@ public class AuroraBarPanel extends JPanel {
     }
 
     public void startAuroraAnimation() {
+        animationRequested = true;
         if (!auroraEnabled) {
             return;
         }
-        if (timer != null) {
+        attachWindowHook();
+        if (!isDisplayable() || windowIconified) {
             return;
         }
-        timer = new Timer(48, e -> {
-            phase += 0.008f;
-            if (phase > 1f) {
-                phase -= 1f;
-            }
-            repaint();
-        });
-        timer.setRepeats(true);
-        ensureWindowStopHook();
-        timer.start();
-    }
-
-    private void ensureWindowStopHook() {
-        if (windowStopHookInstalled) {
-            return;
-        }
-        Window w = SwingUtilities.getWindowAncestor(this);
-        if (w == null) {
-            return;
-        }
-        windowStopHookInstalled = true;
-        w.addWindowListener(new WindowAdapter() {
-            @Override
-            public void windowClosed(WindowEvent e) {
-                stopAuroraAnimation();
-            }
-
-            @Override
-            public void windowClosing(WindowEvent e) {
-                stopAuroraAnimation();
-            }
-        });
+        ensureTimerRunning();
     }
 
     public void stopAuroraAnimation() {
+        animationRequested = false;
+        pauseTimerOnly();
+    }
+
+    public boolean isAnimationTimerRunning() {
+        return timer != null && timer.isRunning();
+    }
+
+    private void ensureTimerRunning() {
+        if (timer == null) {
+            timer = new Timer(48, e -> {
+                if (!isDisplayable() || windowIconified || !auroraEnabled) {
+                    pauseTimerOnly();
+                    return;
+                }
+                phase += 0.008f;
+                if (phase > 1f) {
+                    phase -= 1f;
+                }
+                repaint();
+            });
+            timer.setRepeats(true);
+        }
+        if (!timer.isRunning()) {
+            timer.start();
+        }
+    }
+
+    private void pauseTimerOnly() {
         if (timer != null) {
             timer.stop();
             timer = null;
         }
+    }
+
+    private void attachWindowHook() {
+        Window w = SwingUtilities.getWindowAncestor(this);
+        if (w == attachedWindow) {
+            return;
+        }
+        detachWindowHook();
+        if (w != null) {
+            attachedWindow = w;
+            w.addWindowListener(windowLifecycleListener);
+            if (w instanceof Frame) {
+                windowIconified = (((Frame) w).getExtendedState() & Frame.ICONIFIED) != 0;
+            }
+        }
+    }
+
+    private void detachWindowHook() {
+        if (attachedWindow != null) {
+            attachedWindow.removeWindowListener(windowLifecycleListener);
+            attachedWindow = null;
+        }
+        windowIconified = false;
+    }
+
+    @Override
+    public void addNotify() {
+        super.addNotify();
+        attachWindowHook();
+        if (auroraEnabled && animationRequested && !windowIconified) {
+            ensureTimerRunning();
+        }
+    }
+
+    @Override
+    public void removeNotify() {
+        pauseTimerOnly();
+        detachWindowHook();
+        super.removeNotify();
     }
 
     @Override
@@ -130,14 +198,14 @@ public class AuroraBarPanel extends JPanel {
         g2.setRenderingHint(RenderingHints.KEY_RENDERING, RenderingHints.VALUE_RENDER_QUALITY);
 
         if (!auroraEnabled) {
-            g2.setColor(variant == Variant.STATUS_DARK ? ModernUi.STATUS_BAR_BG : HEADER_SOLID);
+            g2.setColor(variant == Variant.STATUS_DARK ? ModernUi.statusBarBackground() : HEADER_SOLID);
             g2.fillRect(0, 0, w, h);
             g2.dispose();
             super.paintComponent(g);
             return;
         }
 
-        Color[] colors = variant == Variant.STATUS_DARK ? STATUS_COLORS : HEADER_COLORS;
+        Color[] colors = variant == Variant.STATUS_DARK ? statusColors() : HEADER_COLORS;
         int n = colors.length;
         float[] fractions = new float[n];
         for (int i = 0; i < n; i++) {

@@ -78,7 +78,25 @@ public class HttpRequestChannel extends RequestChannel {
 
         HttpResponse httpResponse = this.sendRequest(url, "POST", data);
 
-        return this.cryption.decode(httpResponse.getResult());
+        byte[] body = httpResponse.getResult();
+        byte[] decoded = this.cryption.decode(body);
+        if (decoded == null) {
+            // decode 内部吞掉了异常，这里补一条带响应特征（状态/长度/Content-Type/正文头）的日志，
+            // 否则上层只能看到误导性的「HTTP response is empty」。
+            StringBuilder sb = new StringBuilder("[channel] 响应解码失败 len=")
+                    .append(body == null ? 0 : body.length)
+                    .append(" contentType=").append(httpResponse.getHeader("Content-Type"));
+            if (body != null && body.length > 0) {
+                sb.append(" head=");
+                int n = Math.min(body.length, 160);
+                for (int i = 0; i < n; i++) {
+                    int b = body[i] & 0xFF;
+                    sb.append(b >= 32 && b < 127 ? (char) b : '.');
+                }
+            }
+            util.Log.error(sb.toString());
+        }
+        return decoded;
     }
 
     public HttpResponse sendRequest(String url, String method, byte[] data) {

@@ -2,12 +2,15 @@ package core.ui.component.dialog;
 
 import java.io.File;
 import java.io.IOException;
+import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.Callable;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.ThreadFactory;
+import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicInteger;
 import javax.swing.JFileChooser;
 import javax.swing.UIManager;
 import javax.swing.filechooser.FileSystemView;
@@ -22,12 +25,42 @@ public class SafeFileSystemView extends FileSystemView {
 
     public static final long DEFAULT_TIMEOUT_MS = 2500L;
     public static final long ROOT_PROBE_MS = 800L;
+    private static final int POOL_CORE_THREADS = 2;
+    private static final int POOL_MAX_THREADS = 8;
+    private static final int POOL_QUEUE_CAPACITY = 32;
 
-    private static final ExecutorService POOL = Executors.newCachedThreadPool(r -> {
-        Thread t = new Thread(r, "gsl5-fs");
-        t.setDaemon(true);
-        return t;
-    });
+    private static final ThreadPoolExecutor POOL = createBoundedPool();
+
+    private static ThreadPoolExecutor createBoundedPool() {
+        final AtomicInteger seq = new AtomicInteger(1);
+        ThreadPoolExecutor exec = new ThreadPoolExecutor(
+                POOL_CORE_THREADS,
+                POOL_MAX_THREADS,
+                30L, TimeUnit.SECONDS,
+                new ArrayBlockingQueue<Runnable>(POOL_QUEUE_CAPACITY),
+                new ThreadFactory() {
+                    @Override
+                    public Thread newThread(Runnable r) {
+                        Thread t = new Thread(r, "gsl5-fs-" + seq.getAndIncrement());
+                        t.setDaemon(true);
+                        return t;
+                    }
+                },
+                new ThreadPoolExecutor.AbortPolicy()
+        );
+        exec.allowCoreThreadTimeOut(true);
+        Runtime.getRuntime().addShutdownHook(new Thread(new Runnable() {
+            @Override
+            public void run() {
+                exec.shutdownNow();
+            }
+        }, "gsl5-fs-shutdown"));
+        return exec;
+    }
+
+    public static void shutdownPool() {
+        POOL.shutdownNow();
+    }
 
     private static volatile SafeFileSystemView INSTANCE;
 
@@ -76,13 +109,19 @@ public class SafeFileSystemView extends FileSystemView {
     }
 
     public static <T> T call(Callable<T> task, T fallback, long timeoutMs) {
-        Future<T> future = POOL.submit(task);
+        Future<T> future;
+        try {
+            future = POOL.submit(task);
+        } catch (RejectedExecutionException ree) {
+            return fallback;
+        }
         try {
             return future.get(timeoutMs, TimeUnit.MILLISECONDS);
         } catch (TimeoutException te) {
             future.cancel(true);
             return fallback;
         } catch (Throwable t) {
+            future.cancel(true);
             return fallback;
         }
     }

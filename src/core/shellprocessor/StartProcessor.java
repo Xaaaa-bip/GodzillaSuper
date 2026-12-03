@@ -46,7 +46,7 @@ public class StartProcessor {
                     ShellProcessor sp = (ShellProcessor) selected.newInstance();
                     return sp.doProcessor(bytes, suffix);
                 } catch (Throwable t) {
-                    t.printStackTrace();
+                    util.Log.error(t);
                 }
             }
         }

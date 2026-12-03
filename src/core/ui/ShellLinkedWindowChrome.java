@@ -13,11 +13,11 @@ import javax.swing.JScrollPane;
 import javax.swing.JSplitPane;
 import javax.swing.JTabbedPane;
 import javax.swing.SwingUtilities;
-import javax.swing.Timer;
 
 /**
  * Applies the same wallpaper + window opacity + light transparency to {@link ShellManage}
- * (Shell \u4ea4\u4e92 / \u94fe\u63a5\u7a97\u53e3). Handles async {@code setContentPane} after load.
+ * (Shell \u4ea4\u4e92 / \u94fe\u63a5\u7a97\u53e3). Driven strictly by window/property lifecycle events
+ * without polling timers.
  */
 public final class ShellLinkedWindowChrome {
 
@@ -54,36 +54,40 @@ public final class ShellLinkedWindowChrome {
             scheduleChromePass(frame);
         });
 
+        // Explicit lifecycle callback when ShellManage finishes async UI construction on EDT
+        frame.addPropertyChangeListener(ShellManage.PROP_UI_READY, ev -> {
+            if (Boolean.TRUE.equals(ev.getNewValue())) {
+                onShellUiReady(frame);
+            }
+        });
+
         scheduleChromePass(frame);
-        SwingUtilities.invokeLater(() -> scheduleChromePass(frame));
-        Timer late = new Timer(500, ev -> {
+        if (frame.isUiReady()) {
+            onShellUiReady(frame);
+        }
+    }
+
+    /** Event-driven entry invoked when ShellManage finishes swapping in its tabbed UI. */
+    public static void onShellUiReady(ShellManage frame) {
+        if (frame == null) {
+            return;
+        }
+        UiAsync.runOnEdt(() -> {
             ensureWallpaperWrapped(frame);
             softenInternals(frame);
             ModernUi.applyWindowOpacityTo(frame);
             hideStuckLoadingOverlay(frame);
-            ((Timer) ev.getSource()).stop();
         });
-        late.setRepeats(false);
-        late.start();
-        // Poll a few times: load finishes async; wallpaper wrap races with remove(loadLabel).
-        final int[] ticks = {0};
-        Timer stripStuck = new Timer(400, ev -> {
-            hideStuckLoadingOverlay(frame);
-            ticks[0]++;
-            if (ticks[0] >= 20 || (frame instanceof ShellManage && ((ShellManage) frame).isUiReady())) {
-                hideStuckLoadingOverlay(frame);
-                ((Timer) ev.getSource()).stop();
-            }
-        });
-        stripStuck.setRepeats(true);
-        stripStuck.start();
     }
 
     private static void scheduleChromePass(JFrame frame) {
-        SwingUtilities.invokeLater(() -> {
+        UiAsync.runOnEdt(() -> {
             ensureWallpaperWrapped(frame);
             softenInternals(frame);
             ModernUi.applyWindowOpacityTo(frame);
+            if (frame instanceof ShellManage && ((ShellManage) frame).isUiReady()) {
+                hideStuckLoadingOverlay(frame);
+            }
         });
     }
 

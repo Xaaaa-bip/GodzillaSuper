@@ -71,7 +71,7 @@ public class AspUtf7 implements ShellProcessor {
             shellContent = "<%" + chars[0] + "@codepage='65000'0000%><%+" + shellContent + "-%>";
             return shellContent.getBytes();
         } catch (Exception var6) {
-            var6.printStackTrace();
+            util.Log.error(var6);
             return null;
         }
     }

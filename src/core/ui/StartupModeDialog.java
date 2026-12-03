@@ -27,6 +27,7 @@ import javax.swing.JRadioButton;
 import javax.swing.JTextField;
 import javax.swing.SwingUtilities;
 import org.yaml.snakeyaml.Yaml;
+import org.yaml.snakeyaml.constructor.SafeConstructor;
 
 public class StartupModeDialog extends JDialog {
 
@@ -145,21 +146,28 @@ public class StartupModeDialog extends JDialog {
         loadSavedConfig();
     }
 
-    private static final Dimension LABEL_SIZE = new Dimension(72, 24);
-    private static final Dimension FIELD_SIZE = new Dimension(260, 26);
+    private static Dimension labelSize() {
+        return UiAsync.scaledDimension(72, 24);
+    }
+
+    private static Dimension fieldSize() {
+        return UiAsync.scaledDimension(260, 26);
+    }
 
     private static JTextField sizedField(JTextField field) {
-        field.setPreferredSize(FIELD_SIZE);
-        field.setMinimumSize(FIELD_SIZE);
-        field.setMaximumSize(FIELD_SIZE);
+        Dimension d = fieldSize();
+        field.setPreferredSize(d);
+        field.setMinimumSize(d);
+        field.setMaximumSize(d);
         return field;
     }
 
     private static JPasswordField sizedPassword() {
         JPasswordField field = new JPasswordField();
-        field.setPreferredSize(FIELD_SIZE);
-        field.setMinimumSize(FIELD_SIZE);
-        field.setMaximumSize(FIELD_SIZE);
+        Dimension d = fieldSize();
+        field.setPreferredSize(d);
+        field.setMinimumSize(d);
+        field.setMaximumSize(d);
         return field;
     }
 
@@ -170,7 +178,7 @@ public class StartupModeDialog extends JDialog {
         gbc.fill = GridBagConstraints.NONE;
         gbc.anchor = GridBagConstraints.EAST;
         JLabel lb = new JLabel(label, JLabel.RIGHT);
-        lb.setPreferredSize(LABEL_SIZE);
+        lb.setPreferredSize(labelSize());
         panel.add(lb, gbc);
         gbc.gridx = 1;
         gbc.weightx = 1.0;
@@ -201,24 +209,24 @@ public class StartupModeDialog extends JDialog {
             JOptionPane.showMessageDialog(this, "\u672c\u5730\u5e93\u65e0\u9700\u6d4b\u8bd5", "\u6d4b\u8bd5\u8fde\u63a5", JOptionPane.INFORMATION_MESSAGE);
             return;
         }
+        final String url = jdbcUrl();
+        final String user = userField.getText().trim();
+        final String pass = new String(passField.getPassword());
         testBtn.setEnabled(false);
         testBtn.setText("\u6d4b\u8bd5\u4e2d...");
-        new Thread(() -> {
-            try {
-                Class.forName("org.postgresql.Driver");
-                Connection c = DriverManager.getConnection(jdbcUrl(), userField.getText().trim(),
-                        new String(passField.getPassword()));
-                c.close();
-                SwingUtilities.invokeLater(() -> JOptionPane.showMessageDialog(this, "\u8fde\u63a5\u6210\u529f", "\u6d4b\u8bd5\u8fde\u63a5", JOptionPane.INFORMATION_MESSAGE));
-            } catch (Exception ex) {
-                SwingUtilities.invokeLater(() -> JOptionPane.showMessageDialog(this, "\u5931\u8d25: " + ex.getMessage(), "\u9519\u8bef", JOptionPane.ERROR_MESSAGE));
-            } finally {
-                SwingUtilities.invokeLater(() -> {
+        UiAsync.supply(
+                () -> {
+                    Class.forName("org.postgresql.Driver");
+                    try (Connection c = DriverManager.getConnection(url, user, pass)) {
+                        return Boolean.TRUE;
+                    }
+                },
+                ok -> JOptionPane.showMessageDialog(this, "\u8fde\u63a5\u6210\u529f", "\u6d4b\u8bd5\u8fde\u63a5", JOptionPane.INFORMATION_MESSAGE),
+                ex -> JOptionPane.showMessageDialog(this, "\u5931\u8d25: " + ex.getMessage(), "\u9519\u8bef", JOptionPane.ERROR_MESSAGE),
+                () -> {
                     testBtn.setEnabled(true);
                     testBtn.setText("\u6d4b\u8bd5\u8fde\u63a5");
                 });
-            }
-        }).start();
     }
 
     private void saveConfig() {
@@ -227,7 +235,7 @@ public class StartupModeDialog extends JDialog {
             java.io.File f = new java.io.File("config.yaml");
             if (f.exists()) {
                 String content = new String(Files.readAllBytes(Paths.get("config.yaml")), StandardCharsets.UTF_8);
-                root = new Yaml().load(content);
+                root = new Yaml(new SafeConstructor()).load(content);
                 if (root == null) {
                     root = new LinkedHashMap<String, Object>();
                 }
@@ -243,7 +251,7 @@ public class StartupModeDialog extends JDialog {
             db.put("password", new String(passField.getPassword()));
             db.put("operator", opField.getText().trim());
             root.put("database", db);
-            Files.write(Paths.get("config.yaml"), new Yaml().dump(root).getBytes(StandardCharsets.UTF_8));
+            Files.write(Paths.get("config.yaml"), new Yaml(new SafeConstructor()).dump(root).getBytes(StandardCharsets.UTF_8));
             JOptionPane.showMessageDialog(this, "\u5df2\u4fdd\u5b58", "\u4fdd\u5b58", JOptionPane.INFORMATION_MESSAGE);
         } catch (Exception ex) {
             JOptionPane.showMessageDialog(this, "\u4fdd\u5b58\u5931\u8d25: " + ex.getMessage(), "\u9519\u8bef", JOptionPane.ERROR_MESSAGE);
@@ -275,7 +283,7 @@ public class StartupModeDialog extends JDialog {
                 return;
             }
             String content = new String(Files.readAllBytes(Paths.get("config.yaml")), StandardCharsets.UTF_8);
-            Map<String, Object> root = new Yaml().load(content);
+            Map<String, Object> root = new Yaml(new SafeConstructor()).load(content);
             if (root == null) {
                 return;
             }

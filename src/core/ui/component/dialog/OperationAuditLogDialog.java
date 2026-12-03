@@ -31,7 +31,7 @@ public class OperationAuditLogDialog extends JDialog {
         super(owner, "\u64cd\u4f5c\u5ba1\u8ba1\u65e5\u5fd7", java.awt.Dialog.ModalityType.MODELESS);
         this.setDefaultCloseOperation(WindowConstants.HIDE_ON_CLOSE);
         this.historyView = new OperationLogHistoryView();
-        this.historyView.setPreferredSize(new Dimension(920, 520));
+        this.historyView.setPreferredSize(core.ui.UiAsync.scaledDimension(920, 520));
         this.chunkListener = (sessionId, chunk) -> {
             if (this.historyView != null && sessionId != null && sessionId.equals(this.historyView.getSelectedSessionId())) {
                 javax.swing.SwingUtilities.invokeLater(

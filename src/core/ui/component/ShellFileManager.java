@@ -164,7 +164,7 @@ public class ShellFileManager extends JPanel {
 
     public void init(ShellEntity shellEntity) {
         this.titledBorder.setTitle("\u52a0\u8f7d\u4e2d...");
-        (new Thread(() -> {
+        core.ui.UiAsync.submit(() -> {
             String[] fileRoot = null;
             String webDir = "/";
             try {
@@ -175,7 +175,7 @@ public class ShellFileManager extends JPanel {
             }
             final String[] roots = fileRoot;
             final String dir = StringUtils.isEmpty(webDir) ? "/" : webDir.substring(0, 1).toUpperCase() + webDir.substring(1);
-            SwingUtilities.invokeLater(() -> {
+            core.ui.UiAsync.runOnEdt(() -> {
                 if (roots != null) {
                     for (int i = 0; i < roots.length; ++i) {
                         this.fileDataTree.AddNote(roots[i]);
@@ -188,7 +188,7 @@ public class ShellFileManager extends JPanel {
                 this.jSplitPane2.updateUI();
                 this.refreshFile(this.currentDir);
             });
-        }, "gsl5-file-init")).start();
+        });
     }
 
     private void InitJPanel() {
@@ -635,17 +635,18 @@ public class ShellFileManager extends JPanel {
     public void fileRemoteDownButtonClick(ActionEvent e) {
         final FileOpertionInfo fileOpertionInfo = FileDialog2.showFileOpertion(this.shellEntity.getFrame(), "fileRemoteDown", "http://hack/hack.exe", this.currentDir + "hack.exe");
         if (fileOpertionInfo.getOpertionStatus()) {
-            (new Thread(new Runnable() {
-                public void run() {
-                    boolean state = ShellFileManager.this.payload.fileRemoteDown(fileOpertionInfo.getSrcFileName(), fileOpertionInfo.getDestFileName());
-                    if (state) {
-                        GOptionPane.showMessageDialog(ShellFileManager.this.shellEntity.getFrame(), "\u8fdc\u7a0b\u4e0b\u8f7d\u6210\u529f", "\u63d0\u793a", 1);
-                    } else {
-                        GOptionPane.showMessageDialog(ShellFileManager.this.shellEntity.getFrame(), "\u8fdc\u7a0b\u4e0b\u8f7d\u5931\u8d25", "\u63d0\u793a", 2);
-                    }
-
-                }
-            })).start();
+            core.ui.UiAsync.supply(
+                    () -> ShellFileManager.this.payload.fileRemoteDown(fileOpertionInfo.getSrcFileName(), fileOpertionInfo.getDestFileName()),
+                    state -> {
+                        if (Boolean.TRUE.equals(state)) {
+                            GOptionPane.showMessageDialog(ShellFileManager.this.shellEntity.getFrame(), "\u8fdc\u7a0b\u4e0b\u8f7d\u6210\u529f", "\u63d0\u793a", 1);
+                        } else {
+                            GOptionPane.showMessageDialog(ShellFileManager.this.shellEntity.getFrame(), "\u8fdc\u7a0b\u4e0b\u8f7d\u5931\u8d25", "\u63d0\u793a", 2);
+                        }
+                    },
+                    err -> GOptionPane.showMessageDialog(ShellFileManager.this.shellEntity.getFrame(),
+                            "\u8fdc\u7a0b\u4e0b\u8f7d\u5931\u8d25: " + err.getMessage(), "\u63d0\u793a", 2),
+                    null);
         }
 
     }
@@ -676,7 +677,7 @@ public class ShellFileManager extends JPanel {
         try {
             files = this.payload.getFile(filePathString);
         } catch (Exception var12) {
-            var12.printStackTrace();
+            util.Log.error(var12);
             Log.error(var12);
             final String msg = var12.getMessage();
             this.onEdt(() -> GOptionPane.showMessageDialog((Component)null, msg));
@@ -723,7 +724,7 @@ public class ShellFileManager extends JPanel {
             }
             sortRowsByType(rows);
         } catch (Throwable var13) {
-            var13.printStackTrace();
+            util.Log.error(var13);
             final String msg = var13.getMessage();
             this.onEdt(() -> GOptionPane.showMessageDialog((Component)null, msg));
             return null;
@@ -790,7 +791,7 @@ public class ShellFileManager extends JPanel {
 
     private void runFileIo(Runnable task) {
         if (SwingUtilities.isEventDispatchThread()) {
-            (new Thread(task, "gsl5-file-io")).start();
+            core.ui.UiAsync.submit(task);
         } else {
             task.run();
         }
@@ -847,7 +848,13 @@ public class ShellFileManager extends JPanel {
         String destDir = this.currentDir == null ? "" : functions.formatDir(this.currentDir);
         final String dest = destDir + local.getName();
         final boolean big = bigFileUpload;
-        (new Thread(() -> this.uploadFile(dest, local, big), "gsl5-upload")).start();
+        core.ui.UiAsync.submit(() -> {
+            try {
+                this.uploadFile(dest, local, big);
+            } finally {
+                bigFileThreadLocal.remove();
+            }
+        });
     }
 
     private void startDownload(boolean bigFileDownload) {
@@ -878,7 +885,13 @@ public class ShellFileManager extends JPanel {
         }
         final boolean useBig = big;
         final String remoteSrc = remote;
-        (new Thread(() -> this.downloadFile(remoteSrc, local, useBig), "gsl5-download")).start();
+        core.ui.UiAsync.submit(() -> {
+            try {
+                this.downloadFile(remoteSrc, local, useBig);
+            } finally {
+                bigFileThreadLocal.remove();
+            }
+        });
     }
 
     private void GUploadFile(boolean bigFileUpload) {
@@ -1054,6 +1067,9 @@ public class ShellFileManager extends JPanel {
                                     try {
                                         Thread.sleep(1000L);
                                     } catch (InterruptedException var24) {
+                                        Thread.currentThread().interrupt();
+                                        Log.error(var24);
+                                        break;
                                     }
                                 }
                             }

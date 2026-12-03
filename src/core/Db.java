@@ -317,7 +317,7 @@ public class Db {
         try {
             File cacheFile = new File(String.format("%s/%s", "GodzillaCache", id));
             if (!functions.delFiles(new File(String.format("%s/%s", "GodzillaCache", id))) && cacheFile.exists()) {
-                GOptionPane.showMessageDialog(MainActivity.getFrame(), "?????????Shell ?????????????????????");
+                GOptionPane.showMessageDialog(MainActivity.getFrame(), "无法删除 Shell 缓存文件，请检查权限后重试");
                 return 0;
             }
             int affectNum;

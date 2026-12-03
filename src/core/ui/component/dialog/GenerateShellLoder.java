@@ -80,7 +80,7 @@ public class GenerateShellLoder extends JDialog {
     private String lastPreview;
 
     public GenerateShellLoder() {
-        super(MainActivity.getFrame(), "\u751f\u6210", true);
+        super(core.ui.UiAsync.resolveParentFrame(null), "\u751f\u6210", true);
         this.runtimeComboBox = new JComboBox<NamedItem>();
         this.algorithmComboBox = new JComboBox<NamedItem>();
         this.passwordTextField = new JTextField("pass");
@@ -108,8 +108,8 @@ public class GenerateShellLoder extends JDialog {
         automaticBindClick.bindJButtonClick(this, this);
         this.loadRuntimes();
         functions.setWindowSize(this, 960, 700);
-        this.setMinimumSize(new Dimension(820, 560));
-        this.setLocationRelativeTo(MainActivity.getFrame());
+        this.setMinimumSize(core.ui.UiAsync.scaledDimension(820, 560));
+        this.setLocationRelativeTo(core.ui.UiAsync.resolveParentWindow(null));
         this.setDefaultCloseOperation(2);
         this.getRootPane().setDefaultButton(this.generateButton);
         EasyI18N.installObject(this);
@@ -156,7 +156,7 @@ public class GenerateShellLoder extends JDialog {
     private static void prepareCombos(JComboBox... combos) {
         for (JComboBox combo : combos) {
             combo.setMaximumRowCount(16);
-            combo.setPreferredSize(new Dimension(10, 28));
+            combo.setPreferredSize(core.ui.UiAsync.scaledDimension(10, 28));
         }
     }
 

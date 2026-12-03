@@ -20,7 +20,7 @@ public class Gsl5Main {
         // to the MCP server so `java -jar gsl5.jar` still runs without a display.
         if (java.awt.GraphicsEnvironment.isHeadless()) {
             System.setProperty("java.awt.headless", "true");
-            System.err.println("[GSL5] 无显示环境（headless），自动进入 MCP 模式（默认 0.0.0.0:9123）");
+            System.err.println("[GSL5] 无显示环境（headless），自动进入 MCP 模式（默认 127.0.0.1:9123）");
             startMcp(args);
             return;
         }
@@ -30,7 +30,7 @@ public class Gsl5Main {
 
     static void startMcp(String[] args) {
         int p = 9123;
-        String bindHost = "0.0.0.0";
+        String bindHost = "127.0.0.1";
         if (args.length >= 2) {
             String a1 = args[1] == null ? "" : args[1].trim();
             if (a1.contains(":") && !a1.matches("^\\d+$")) {
@@ -55,7 +55,7 @@ public class Gsl5Main {
         try {
             Class.forName("core.ApplicationContext", true, Thread.currentThread().getContextClassLoader());
         } catch (Exception e) {
-            e.printStackTrace();
+            util.Log.error(e);
             System.exit(1);
             return;
         }

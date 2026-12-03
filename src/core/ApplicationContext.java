@@ -887,7 +887,7 @@ public class ApplicationContext {
 
 
 
-                    var5.printStackTrace();
+                    util.Log.error(var5);
 
 
 
@@ -2971,7 +2971,7 @@ return true;
 
 
 
-                    var4.printStackTrace();
+                    util.Log.error(var4);
 
 
 
@@ -3131,7 +3131,7 @@ return true;
 
 
 
-                    var18.printStackTrace();
+                    util.Log.error(var18);
 
 
 
@@ -3139,7 +3139,7 @@ return true;
 
 
 
-                    var19.printStackTrace();
+                    util.Log.error(var19);
 
 
 
@@ -3295,7 +3295,7 @@ return true;
 
 
 
-                var18.printStackTrace();
+                util.Log.error(var18);
 
 
 
@@ -3303,7 +3303,7 @@ return true;
 
 
 
-                var19.printStackTrace();
+                util.Log.error(var19);
 
 
 
@@ -3450,7 +3450,7 @@ return true;
         try {
             init();
         } catch (Throwable var2) {
-            var2.printStackTrace();
+            util.Log.error(var2);
         }
 
 

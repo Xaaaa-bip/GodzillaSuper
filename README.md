@@ -129,6 +129,8 @@ gsl/
 ## 更新日志
 
 ### 3.1.8.2（2026-12-03）
+
+- **体积**：87MB → 74MB（仅去掉 jar 根目录重复的 `qqwry.ipdb`；`org/sqlite/native` 各平台原生库全部保留）
 - **potato_tool 提权插件（新）**：11 种土豆合并为一个入口，自动尝试顺序 EfsPotato → DeadPotato → GodPotato → SigmaPotato → SharpEfsPotato → PrintSpoofer → JuicyPotatoNG → CoercedPotato → PetitPotam → BadPotato → SweetPotato → 柠檬；PrintSpoofer / JuicyPotatoNG / CoercedPotato 由源码编译并支持内存注入（不落 exe）
 - **进程内 mimikatz（新）**：`MimikatzInProc` 反射映射 powerkatz，令牌来源按 GodPotato → SharpEfsPotato(EFSRPC) → Spooler(MS-RPRN 复刻) → PrintNotify → SweetPotato 降级；MS-RPRN 以 PrintSpoofer 同源 MIDL 桩编成可内存映射的 `GslnRprn.dll`；powerkatz 升级到 2024-05 构建并兼容 `entrypoint` 导出
 - **LSA 保护处理**：运行前检测 RunAsPPL / RunAsPPLBoot / LsaCfgFlags / Credential Guard / HVCI 并实测 lsass 句柄；受保护且命令含 `sekurlsa::` 时自动追加 `lsadump::sam / cache / secrets`，运行后出现 `kuhl_m_sekurlsa_acquireLSA` 同样自动回退

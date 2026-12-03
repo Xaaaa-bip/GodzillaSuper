@@ -138,7 +138,7 @@ gsl/
 - **Java 内存凭据扫描 `MemCredScan`（新）**：Java 载荷插件，`HotSpotDiagnosticMXBean.dumpHeap` 后用 ISO-8859-1 与 UTF-16LE 双通道流式扫描，覆盖 JDBC/Redis/Mongo/MySQL/Postgres URI、password/token/secret/api key、AKIA、私钥头；输出按来源分块展示（`[n] 来源 / name / value`），默认脱敏、去重、上限 200 条，临时 hprof 用完即删；支持宽松模式与自定义正则
 - **修**：`include` 同名类缓存导致目标端跑旧版本的问题——插件改用带版本号的 include key
 
-### 未发布（dev 分支，2026-11-26）
+#### 同版本另含（dev 分支累计）
 - **MCP：Streamable HTTP 端点 `/mcp`**：单端点 JSON-RPC，兼容新老所有 MCP 客户端；`initialize` 回显客户端 `protocolVersion`（新版客户端不再因固定旧版本号中断握手）、返回 `Mcp-Session-Id`、notification 返回 202、GET 开 SSE 流、DELETE 结束会话。原 `/sse` + `/message` 原样保留
 - **MCP：`plugin_invoke` 通用插件驱动**：反射实例化任意插件、设置输入字段、点击按钮、收集结果——所有未做 MCP 封装的插件（EvalCode / ExecuteAssembly / PortScan / EnumDatabaseConn / MemoryShell / BypassDisableFunctions 等）无需改插件即可被 AI 调用；另提供六个带干净 schema 的精选封装
 - **MCP：异步任务**：`mcp_task_start` → `mcp_task_poll` / `mcp_task_list` / `mcp_task_cancel`，扫描、长耗时插件不再阻塞对话

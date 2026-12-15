@@ -235,7 +235,7 @@ public class ApplicationContext {
     public static final String VERSION = "4.15";
 
     /** GSL release tag, checked against GitHub latest for update notification. */
-    public static final String RELEASE_TAG = "3.1.8.2";
+    public static final String RELEASE_TAG = "3.1.8.1";
 
 
 
@@ -1877,6 +1877,34 @@ public class ApplicationContext {
 
     }
 
+    public static java.util.List<Class<?>> getAllPluginClasses(String payloadName) {
+        java.util.ArrayList<Class<?>> list = new java.util.ArrayList<Class<?>>();
+        if (payloadName == null || payloadName.trim().isEmpty()) {
+            return list;
+        }
+        Class<?> payloadClass = (Class<?>) payloadMap.get(payloadName);
+        while (payloadClass != null && (payloadClass = payloadClass.getSuperclass()) != null) {
+            if (payloadClass.isAnnotationPresent(PayloadAnnotation.class)) {
+                PayloadAnnotation pa = (PayloadAnnotation) payloadClass.getAnnotation(PayloadAnnotation.class);
+                if (pa != null) {
+                    list.addAll(getAllPluginClasses(pa.Name()));
+                }
+            }
+        }
+        HashMap<String, Class<?>> pluginSrcMap = (HashMap<String, Class<?>>) pluginMap.get(payloadName);
+        if (pluginSrcMap != null) {
+            for (Class<?> pluginClass : pluginSrcMap.values()) {
+                if (pluginClass != null) {
+                    PluginAnnotation pluginAnnotation = (PluginAnnotation) pluginClass.getAnnotation(PluginAnnotation.class);
+                    if (pluginAnnotation != null && payloadName.equals(pluginAnnotation.payloadName())) {
+                        list.add(pluginClass);
+                    }
+                }
+            }
+        }
+        return list;
+    }
+
 
 
 
@@ -1983,7 +2011,7 @@ public class ApplicationContext {
 
 
 
-            if (cryptionMap != null) {
+            if (cryptionClass != null) {
 
 
 
@@ -2060,40 +2088,89 @@ public class ApplicationContext {
 
 
     private static void addJar(File jarPath) {
-
-
-
         try {
-
-
-
             PLUGIN_CLASSLOADER.addJar(jarPath.toURI().toURL());
-
-
-
         } catch (Exception var2) {
-
-
-
             Log.error(var2);
-
-
-
         }
-
-
-
-
-
-
-
     }
 
+    /** Public headless hook for loading an external plugin/driver JAR at runtime. */
+    private static final java.util.Map<String, java.util.List<String[]>> EXTERNAL_JAR_PLUGINS =
+            new java.util.concurrent.ConcurrentHashMap<String, java.util.List<String[]>>();
 
+    public static boolean loadExternalPluginJar(File jarPath) {
+        if (jarPath == null || !jarPath.isFile()) return false;
+        try {
+            File canonicalFile = jarPath.getCanonicalFile();
+            PLUGIN_CLASSLOADER.addJar(canonicalFile.toURI().toURL());
+            registerPluginsFromJar(canonicalFile);
+            return true;
+        } catch (Exception e) {
+            Log.error(e);
+            return false;
+        }
+    }
 
+    private static synchronized void registerPluginsFromJar(File jarFile) {
+        String key = jarFile.getAbsolutePath();
+        java.util.List<String[]> registered = new java.util.ArrayList<String[]>();
+        try (java.util.jar.JarFile jf = new java.util.jar.JarFile(jarFile)) {
+            java.util.Enumeration<java.util.jar.JarEntry> en = jf.entries();
+            while (en.hasMoreElements()) {
+                java.util.jar.JarEntry je = en.nextElement();
+                String name = je.getName();
+                if (name == null || !name.endsWith(".class") || name.contains("$")) continue;
+                String cn = name.substring(0, name.length() - 6).replace('/', '.');
+                try {
+                    Class<?> cls = Class.forName(cn, false, PLUGIN_CLASSLOADER);
+                    Annotation ann = cls.getAnnotation(PluginAnnotation.class);
+                    if (ann == null) continue;
+                    String pName = (String) ann.annotationType().getMethod("Name").invoke(ann);
+                    String payloadName = (String) ann.annotationType().getMethod("payloadName").invoke(ann);
+                    if (payloadName == null || pName == null) continue;
+                    HashMap<String, Class<?>> destMap = pluginMap.get(payloadName);
+                    if (destMap == null) {
+                        destMap = new HashMap<String, Class<?>>();
+                        pluginMap.put(payloadName, destMap);
+                    }
+                    destMap.put(pName, cls);
+                    registered.add(new String[]{payloadName, pName, cn});
+                } catch (Throwable ignored) {
+                }
+            }
+            if (!registered.isEmpty()) {
+                EXTERNAL_JAR_PLUGINS.put(key, registered);
+            }
+        } catch (Exception e) {
+            Log.error(e);
+        }
+    }
 
+    public static synchronized void unloadExternalPluginJar(String jarPath) {
+        if (jarPath == null || jarPath.trim().isEmpty()) return;
+        String raw = jarPath.trim();
+        String canonical = raw;
+        try { canonical = new File(raw).getCanonicalPath(); } catch (Exception ignored) {}
+        java.util.List<String[]> list = EXTERNAL_JAR_PLUGINS.remove(canonical);
+        if (list == null) list = EXTERNAL_JAR_PLUGINS.remove(raw);
+        if (list != null) {
+            for (String[] item : list) {
+                if (item.length < 3) continue;
+                HashMap<String, Class<?>> map = pluginMap.get(item[0]);
+                if (map != null) {
+                    Class<?> existing = map.get(item[1]);
+                    if (existing != null && item[2].equals(existing.getName())) {
+                        map.remove(item[1]);
+                    }
+                }
+            }
+        }
+    }
 
-
+    public static CoreClassLoader getPluginClassLoader() {
+        return PLUGIN_CLASSLOADER;
+    }
 
     public static void InitGlobalFont(FontUIResource fontRes) {
 
@@ -2271,47 +2348,22 @@ public class ApplicationContext {
 
 
 
+    public static final String DEFAULT_GLOBAL_HTTP_HEADER = "Cache-Control: max-age=0\n" +
+            "Sec-Ch-Ua: \"Chromium\"; v=\"128\", \"Not A Brand\"; v=\"24\", \"Google Chrome\"; v=\"128\"\n" +
+            "Sec-Fetch-Site: none\n" +
+            "Accept: text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8,application/signed-exchange;v=b3;q=0.7\n" +
+            "Sec-Ch-Ua-Platform: \"Windows\"\n" +
+            "User-Agent: Mozilla/5.0 (Windows NT 10.0; WOW64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/102.0.5005.200 Safari/537.36\n" +
+            "Sec-Fetch-User: ?1\n" +
+            "Sec-Ch-Ua-Mobile: ?0\n" +
+            "Sec-Fetch-Mode: navigate\n" +
+            "Upgrade-Insecure-Requests: 1\n";
+
     public static String getGloballHttpHeader() {
 
 
 
-        return Db.getSetingValue("globallHttpHeader", "Cache-Control: max-age=0\n" +
-
-
-
-                "Sec-Ch-Ua: \"Chromium\"; v=\"128\", \"Not A Brand\"; v=\"24\", \"Google Chrome\"; v=\"128\"\n" +
-
-
-
-                "Sec-Fetch-Site: none\n" +
-
-
-
-                "Accept: text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8,application/signed-exchange;v=b3;q=0.7\n" +
-
-
-
-                "Sec-Ch-Ua-Platform: \"Windows\"\n" +
-
-
-
-                "User-Agent: Mozilla/5.0 (Windows NT 10.0; WOW64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/102.0.5005.200 Safari/537.36\n" +
-
-
-
-                "Sec-Fetch-User: ?1\n" +
-
-
-
-                "Sec-Ch-Ua-Mobile: ?0\n" +
-
-
-
-                "Sec-Fetch-Mode: navigate\n" +
-
-
-
-                "Upgrade-Insecure-Requests: 1\n");
+        return Db.getSetingValue("globallHttpHeader", DEFAULT_GLOBAL_HTTP_HEADER);
 
 
 
@@ -2346,6 +2398,10 @@ public class ApplicationContext {
 
 
 
+
+    public static void reloadHttpHeader() {
+        initHttpHeader();
+    }
 
     public static boolean updateGloballHttpHeader(String header) {
 
@@ -2765,28 +2821,35 @@ return true;
 
 
 
-    /** Write bundled profile templates (pngC2/pdfC2/gifC2) into profile/ when absent. */
+    /** Write bundled profile templates (pngC2/pdfC2/gifC2/newC2Profile) into profile/ when absent. */
     private static void ensureBuiltinProfiles(File c2profileDir) {
-        String[] names = {"pngC2", "pdfC2", "gifC2"};
+        String[] names = {"pngC2", "pdfC2", "gifC2", "newC2Profile"};
         for (String name : names) {
             File target = new File(c2profileDir, name + ".profile");
             if (target.exists() && target.isFile() && target.length() > 0) {
                 continue;
             }
-            try (java.io.InputStream in = ApplicationContext.class.getResourceAsStream("/core/c2profile/profileTemplate/" + name + ".profile")) {
-                if (in == null) {
-                    continue;
-                }
-                try (java.io.FileOutputStream fos = new java.io.FileOutputStream(target)) {
-                    byte[] buf = new byte[8192];
-                    int n;
-                    while ((n = in.read(buf)) > 0) {
-                        fos.write(buf, 0, n);
+            String[] resPaths = {
+                "/core/c2profile/profileTemplate/" + name + ".profile",
+                "/data/profile/" + name + ".profile"
+            };
+            for (String resPath : resPaths) {
+                try (java.io.InputStream in = ApplicationContext.class.getResourceAsStream(resPath)) {
+                    if (in == null) {
+                        continue;
                     }
+                    try (java.io.FileOutputStream fos = new java.io.FileOutputStream(target)) {
+                        byte[] buf = new byte[8192];
+                        int n;
+                        while ((n = in.read(buf)) > 0) {
+                            fos.write(buf, 0, n);
+                        }
+                    }
+                    Log.log("Auto-generated missing c2profile template: " + name + ".profile");
+                    break;
+                } catch (Exception e) {
+                    Log.error(e);
                 }
-                Log.log("Auto-generated missing c2profile template: " + name + ".profile");
-            } catch (Exception e) {
-                Log.error(e);
             }
         }
     }

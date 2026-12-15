@@ -32,6 +32,7 @@ import java.util.HashMap;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.LinkedList;
+import java.util.Map;
 import javax.net.ssl.KeyManagerFactory;
 import javax.net.ssl.SSLContext;
 import javax.net.ssl.SSLSocketFactory;
@@ -598,32 +599,36 @@ public class ShellEntity {
             Log.log(String.format("updateShellEnv id:%s key:%s value:%s", this.getId(), key, value));
         }
 
-        synchronized (Db.class) {
-            if (this.existsSetingKey(key)) {
-                String updateSetingSql = "UPDATE shellEnv set value=? WHERE shellId=? and key=?";
-                try (PreparedStatement preparedStatement = Db.getPreparedStatement(updateSetingSql)) {
-                    if (preparedStatement == null) return false;
-                    preparedStatement.setString(1, value);
-                    preparedStatement.setString(2, this.getId());
-                    preparedStatement.setString(3, key);
-                    return preparedStatement.executeUpdate() > 0;
-                } catch (Exception e) {
-                    Log.error(e);
-                    return false;
+        try {
+            Boolean res = Db.withWriteConnection(conn -> {
+                boolean exists;
+                try (PreparedStatement check = conn.prepareStatement("SELECT COUNT(1) as c FROM shellEnv WHERE shellId=? and key=?")) {
+                    check.setString(1, this.getId());
+                    check.setString(2, key);
+                    try (ResultSet rs = check.executeQuery()) {
+                        exists = rs.next() && rs.getInt("c") > 0;
+                    }
                 }
-            } else {
-                String updateSetingSql = "INSERT INTO shellEnv (shellId,key,value) VALUES (?, ?, ?)";
-                try (PreparedStatement preparedStatement = Db.getPreparedStatement(updateSetingSql)) {
-                    if (preparedStatement == null) return false;
-                    preparedStatement.setString(1, this.getId());
-                    preparedStatement.setString(2, key);
-                    preparedStatement.setString(3, value);
-                    return preparedStatement.executeUpdate() > 0;
-                } catch (Exception e) {
-                    Log.error(e);
-                    return false;
+                if (exists) {
+                    try (PreparedStatement ps = conn.prepareStatement("UPDATE shellEnv set value=? WHERE shellId=? and key=?")) {
+                        ps.setString(1, value);
+                        ps.setString(2, this.getId());
+                        ps.setString(3, key);
+                        return ps.executeUpdate() > 0;
+                    }
+                } else {
+                    try (PreparedStatement ps = conn.prepareStatement("INSERT INTO shellEnv (shellId,key,value) VALUES (?, ?, ?)")) {
+                        ps.setString(1, this.getId());
+                        ps.setString(2, key);
+                        ps.setString(3, value);
+                        return ps.executeUpdate() > 0;
+                    }
                 }
-            }
+            });
+            return Boolean.TRUE.equals(res);
+        } catch (Exception e) {
+            Log.error(e);
+            return false;
         }
     }
 
@@ -632,31 +637,39 @@ public class ShellEntity {
             return (String)this.tmpEnv.getOrDefault(key, defaultValue);
         }
         String getShellEnvSql = "SELECT value FROM shellEnv WHERE shellId=? and key=?";
-        synchronized (Db.class) {
-            if (this.existsSetingKey(key)) {
-                try (PreparedStatement preparedStatement = Db.getPreparedStatement(getShellEnvSql)) {
-                    if (preparedStatement == null) return null;
-                    preparedStatement.setString(1, this.getId());
-                    preparedStatement.setString(2, key);
-                    try (ResultSet resultSet = preparedStatement.executeQuery()) {
-                        return resultSet.next() ? resultSet.getString("value") : null;
+        try {
+            String val = Db.withReadConnection(conn -> {
+                try (PreparedStatement ps = conn.prepareStatement(getShellEnvSql)) {
+                    ps.setString(1, this.getId());
+                    ps.setString(2, key);
+                    try (ResultSet rs = ps.executeQuery()) {
+                        return rs.next() ? rs.getString("value") : null;
                     }
-                } catch (Exception e) {
-                    Log.error(e);
-                    return null;
                 }
-            } else {
-                if (defaultValue != null) {
-                    this.setEnv(key, defaultValue);
-                }
-                return defaultValue;
+            });
+            if (val != null) {
+                return val;
             }
+            if (defaultValue != null) {
+                this.setEnv(key, defaultValue);
+            }
+            return defaultValue;
+        } catch (Exception e) {
+            Log.error(e);
+            return null;
         }
     }
 
     public Object getEnv2(String key, Object defaultValue) {
         return this.getEnv(key, defaultValue);
     }
+
+    private static final java.util.Set<String> SAFE_ENV_YAML_CLASSES = java.util.Collections.unmodifiableSet(
+            new java.util.HashSet<String>(java.util.Arrays.asList(
+                    "shells.plugins.generic.EasySocksProxy$GodzillaSocketConfig",
+                    "core.shell.db.DbInfo"
+            ))
+    );
 
     public Object getEnv(String key, Object defaultValue) {
         String yamlStr = this.getEnv(key, (String)null);
@@ -667,8 +680,79 @@ public class ShellEntity {
 
             return defaultValue;
         } else {
+            String trimmed = yamlStr.trim();
+            if (trimmed.startsWith("!!")) {
+                int ws = 2;
+                while (ws < trimmed.length() && !Character.isWhitespace(trimmed.charAt(ws))) {
+                    ws++;
+                }
+                String tagClassName = trimmed.substring(2, ws);
+                Class<?> targetClass = null;
+                if (defaultValue != null && defaultValue.getClass().getName().equals(tagClassName)) {
+                    targetClass = defaultValue.getClass();
+                } else if (SAFE_ENV_YAML_CLASSES.contains(tagClassName)) {
+                    try {
+                        targetClass = Class.forName(tagClassName);
+                    } catch (ClassNotFoundException ignored) {
+                    }
+                }
+                if (targetClass != null) {
+                    String body = trimmed.substring(ws).trim();
+                    if (body.isEmpty()) {
+                        try {
+                            return targetClass.getDeclaredConstructor().newInstance();
+                        } catch (Exception e) {
+                            throw new IllegalStateException("Failed to instantiate " + tagClassName, e);
+                        }
+                    }
+                    Object parsed = (new Yaml(new SafeConstructor())).load(body);
+                    if (parsed instanceof Map) {
+                        return hydrateTypedObject(targetClass, (Map<?, ?>) parsed);
+                    }
+                }
+            }
             return (new Yaml(new SafeConstructor())).load(yamlStr);
         }
+    }
+
+    private static Object hydrateTypedObject(Class<?> targetClass, Map<?, ?> values) {
+        try {
+            Object instance = targetClass.getDeclaredConstructor().newInstance();
+            java.beans.BeanInfo beanInfo = java.beans.Introspector.getBeanInfo(targetClass);
+            Map<String, java.lang.reflect.Method> setters = new HashMap<String, java.lang.reflect.Method>();
+            for (java.beans.PropertyDescriptor pd : beanInfo.getPropertyDescriptors()) {
+                if (pd.getWriteMethod() != null) {
+                    setters.put(pd.getName(), pd.getWriteMethod());
+                }
+            }
+            for (Map.Entry<?, ?> entry : values.entrySet()) {
+                if (entry.getKey() == null || entry.getValue() == null) continue;
+                String prop = String.valueOf(entry.getKey());
+                java.lang.reflect.Method setter = setters.get(prop);
+                if (setter != null) {
+                    Class<?> pType = setter.getParameterTypes()[0];
+                    Object coerced = coerceScalar(entry.getValue(), pType);
+                    setter.invoke(instance, coerced);
+                } else {
+                    functions.setObjectProperty(instance, prop, String.valueOf(entry.getValue()));
+                }
+            }
+            return instance;
+        } catch (Exception e) {
+            throw new IllegalStateException("Failed to hydrate " + targetClass.getName(), e);
+        }
+    }
+
+    private static Object coerceScalar(Object val, Class<?> targetType) {
+        if (val == null || targetType.isInstance(val)) return val;
+        String s = String.valueOf(val);
+        if (targetType == long.class || targetType == Long.class) return Long.parseLong(s.trim());
+        if (targetType == int.class || targetType == Integer.class) return Integer.parseInt(s.trim());
+        if (targetType == boolean.class || targetType == Boolean.class) return Boolean.parseBoolean(s.trim());
+        if (targetType == double.class || targetType == Double.class) return Double.parseDouble(s.trim());
+        if (targetType == float.class || targetType == Float.class) return Float.parseFloat(s.trim());
+        if (targetType == String.class) return s;
+        return val;
     }
 
     public String[] listDatabaseConfigs() {
@@ -676,25 +760,25 @@ public class ShellEntity {
     }
 
     public String[] listDatabaseConfigs(boolean isShowGroupDatabases) {
-        LinkedList<String> configs = new LinkedList<String>();
-
-        synchronized (Db.class) {
-            try (PreparedStatement preparedStatement = Db.getPreparedStatement("SELECT key FROM shellEnv WHERE shellId=? and key like 'DatabaseConfig_%'")) {
-                if (preparedStatement != null) {
+        try {
+            LinkedList<String> configs = Db.withReadConnection(conn -> {
+                LinkedList<String> list = new LinkedList<String>();
+                try (PreparedStatement preparedStatement = conn.prepareStatement("SELECT key FROM shellEnv WHERE shellId=? and key like 'DatabaseConfig_%'")) {
                     preparedStatement.setString(1, this.getId());
                     try (ResultSet resultSet = preparedStatement.executeQuery()) {
                         while (resultSet.next()) {
                             String str = resultSet.getString(1);
-                            configs.add(str.substring("DatabaseConfig_".length()));
+                            list.add(str.substring("DatabaseConfig_".length()));
                         }
                     }
                 }
-            } catch (Exception e) {
-                Log.error(e);
-            }
+                return list;
+            });
+            return configs == null ? new String[0] : configs.toArray(new String[0]);
+        } catch (Exception e) {
+            Log.error(e);
+            return new String[0];
         }
-
-        return configs.toArray(new String[0]);
     }
 
     public DbInfo getDbInfo(String configName) {
@@ -703,7 +787,7 @@ public class ShellEntity {
             try {
                 String serYaml = this.getEnv("DatabaseConfig_" + configName, (String)null);
                 if (serYaml != null) {
-                    dbInfo = shells.plugins.generic.mcp.McpJsonUtil.loadSafeDbInfo(serYaml);
+                    dbInfo = loadSafeDbInfoYaml(serYaml);
                 }
             } catch (Exception var4) {
                 Log.error(var4);
@@ -711,6 +795,51 @@ public class ShellEntity {
         }
 
         return dbInfo;
+    }
+
+    private static DbInfo loadSafeDbInfoYaml(String yamlText) {
+        if (yamlText == null || yamlText.trim().isEmpty()) return null;
+        String sanitized = yamlText.trim();
+        String allowedTag = "!!" + DbInfo.class.getName();
+        if (sanitized.startsWith(allowedTag)) {
+            int after = allowedTag.length();
+            if (after == sanitized.length() || Character.isWhitespace(sanitized.charAt(after))) {
+                sanitized = sanitized.substring(after).trim();
+            }
+        }
+        if (sanitized.isEmpty()) return new DbInfo();
+        Object parsed = (new Yaml(new SafeConstructor())).load(sanitized);
+        if (parsed == null) return null;
+        if (!(parsed instanceof Map)) {
+            throw new IllegalArgumentException("Expected YAML mapping for DbInfo");
+        }
+        Map<?, ?> map = (Map<?, ?>) parsed;
+        DbInfo info = new DbInfo();
+        if (map.get("configName") != null) info.setConfigName(String.valueOf(map.get("configName")));
+        if (map.get("databaseType") != null) info.setDatabaseType(String.valueOf(map.get("databaseType")));
+        if (map.get("databaseDrive") != null) info.setDatabaseDrive(String.valueOf(map.get("databaseDrive")));
+        if (map.get("host") != null) info.setHost(String.valueOf(map.get("host")));
+        if (map.get("port") != null) {
+            try { info.setPort(Integer.parseInt(String.valueOf(map.get("port")).trim())); } catch (Exception ignored) {}
+        }
+        if (map.get("username") != null) info.setUsername(String.valueOf(map.get("username")));
+        if (map.get("password") != null) info.setPassword(String.valueOf(map.get("password")));
+        if (map.get("databaseCharset") != null) info.setDatabaseCharset(String.valueOf(map.get("databaseCharset")));
+        if (map.get("currentDatabase") != null) info.setCurrentDatabase(String.valueOf(map.get("currentDatabase")));
+        if (map.get("connectionString") != null) info.setConnectionString(String.valueOf(map.get("connectionString")));
+        if (map.get("oracleIsSid") != null) info.setOracleIsSid(Boolean.parseBoolean(String.valueOf(map.get("oracleIsSid"))));
+        if (map.get("oracleServiceName") != null) info.setOracleServiceName(String.valueOf(map.get("oracleServiceName")));
+        if (map.get("customDatabaseList") instanceof java.util.Collection) {
+            java.util.List<String> list = new java.util.ArrayList<String>();
+            for (Object o : (java.util.Collection<?>) map.get("customDatabaseList")) {
+                if (o != null) {
+                    String item = String.valueOf(o).trim();
+                    if (!item.isEmpty()) list.add(item);
+                }
+            }
+            info.setCustomDatabaseList(list.toArray(new String[0]));
+        }
+        return info;
     }
 
     public boolean addDbIfo(DbInfo dbInfo) {
@@ -726,40 +855,42 @@ public class ShellEntity {
     public boolean renameDbInfo(String configName, String newName) {
         String keyName = "DatabaseConfig_" + configName;
         String newKeyName = "DatabaseConfig_" + newName;
-        synchronized (Db.class) {
-            if (this.existsSetingKey(keyName) && !this.existsSetingKey(newKeyName)) {
-                String updateShellEnvSql = "UPDATE shellEnv set key=? WHERE shellId=? and key=?";
-                try (PreparedStatement preparedStatement = Db.getPreparedStatement(updateShellEnvSql)) {
-                    if (preparedStatement == null) return false;
-                    preparedStatement.setString(1, newKeyName);
-                    preparedStatement.setString(2, this.getId());
-                    preparedStatement.setString(3, keyName);
-                    return preparedStatement.executeUpdate() > 0;
-                } catch (Exception e) {
-                    Log.error(e);
-                    return false;
+        try {
+            Boolean res = Db.withWriteConnection(conn -> {
+                if (this.existsSetingKey(keyName) && !this.existsSetingKey(newKeyName)) {
+                    String updateShellEnvSql = "UPDATE shellEnv set key=? WHERE shellId=? and key=?";
+                    try (PreparedStatement ps = conn.prepareStatement(updateShellEnvSql)) {
+                        ps.setString(1, newKeyName);
+                        ps.setString(2, this.getId());
+                        ps.setString(3, keyName);
+                        return ps.executeUpdate() > 0;
+                    }
                 }
-            }
+                return false;
+            });
+            return Boolean.TRUE.equals(res);
+        } catch (Exception e) {
+            Log.error(e);
             return false;
         }
     }
 
     public boolean deleteDbInfo(String configName) {
         String keyName = "DatabaseConfig_" + configName;
-        synchronized (Db.class) {
-            if (this.existsSetingKey(keyName)) {
+        try {
+            Boolean res = Db.withWriteConnection(conn -> {
                 String updateShellEnvSql = "DELETE FROM shellEnv WHERE shellId=? and key=?";
-                try (PreparedStatement preparedStatement = Db.getPreparedStatement(updateShellEnvSql)) {
-                    if (preparedStatement == null) return false;
-                    preparedStatement.setString(1, this.getId());
-                    preparedStatement.setString(2, keyName);
-                    return preparedStatement.executeUpdate() > 0;
-                } catch (Exception e) {
-                    Log.error(e);
-                    return false;
+                try (PreparedStatement ps = conn.prepareStatement(updateShellEnvSql)) {
+                    ps.setString(1, this.getId());
+                    ps.setString(2, keyName);
+                    ps.executeUpdate();
                 }
-            }
-            return true;
+                return true;
+            });
+            return Boolean.TRUE.equals(res);
+        } catch (Exception e) {
+            Log.error(e);
+            return false;
         }
     }
 
@@ -773,33 +904,37 @@ public class ShellEntity {
 
     public boolean removeEnv(String key) {
         String updateSetingSql = "DELETE FROM shellEnv WHERE shellId=? and key=?";
-        synchronized (Db.class) {
-            try (PreparedStatement preparedStatement = Db.getPreparedStatement(updateSetingSql)) {
-                if (preparedStatement == null) return false;
-                preparedStatement.setString(1, this.getId());
-                preparedStatement.setString(2, key);
-                return preparedStatement.executeUpdate() > 0;
-            } catch (Exception e) {
-                Log.error(e);
-                return false;
-            }
+        try {
+            Boolean res = Db.withWriteConnection(conn -> {
+                try (PreparedStatement ps = conn.prepareStatement(updateSetingSql)) {
+                    ps.setString(1, this.getId());
+                    ps.setString(2, key);
+                    return ps.executeUpdate() > 0;
+                }
+            });
+            return Boolean.TRUE.equals(res);
+        } catch (Exception e) {
+            Log.error(e);
+            return false;
         }
     }
 
     public boolean existsSetingKey(String key) {
         String selectKeyNumSql = "SELECT COUNT(1) as c FROM shellEnv WHERE shellId=? and key=?";
-        synchronized (Db.class) {
-            try (PreparedStatement preparedStatement = Db.getPreparedStatement(selectKeyNumSql)) {
-                if (preparedStatement == null) return false;
-                preparedStatement.setString(1, this.getId());
-                preparedStatement.setString(2, key);
-                try (ResultSet rs = preparedStatement.executeQuery()) {
-                    return rs.next() && rs.getInt("c") > 0;
+        try {
+            Boolean res = Db.withReadConnection(conn -> {
+                try (PreparedStatement ps = conn.prepareStatement(selectKeyNumSql)) {
+                    ps.setString(1, this.getId());
+                    ps.setString(2, key);
+                    try (ResultSet rs = ps.executeQuery()) {
+                        return rs.next() && rs.getInt("c") > 0;
+                    }
                 }
-            } catch (Exception e) {
-                Log.error(e);
-                return false;
-            }
+            });
+            return Boolean.TRUE.equals(res);
+        } catch (Exception e) {
+            Log.error(e);
+            return false;
         }
     }
 

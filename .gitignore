@@ -24,3 +24,15 @@ out/
 # OS
 .DS_Store
 Thumbs.db
+
+# Web UI & local runtime
+node_modules/
+web-ui/dist/
+data.db
+data.db-*
+mcp.json
+.mcp.json
+profile/
+GodzillaCache/
+tmp/
+src/core/ui/component/JvmCommandHook.java

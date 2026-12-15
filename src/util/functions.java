@@ -1321,8 +1321,12 @@ public final class functions {
     }
 
     public static String getLastFileName(String file) {
-        String[] fs = formatDir(file).split("/");
-        return fs[fs.length - 1];
+        String formatted = formatDir(file);
+        if (formatted.isEmpty()) {
+            return "";
+        }
+        String[] fs = formatted.split("/");
+        return fs.length == 0 ? "" : fs[fs.length - 1];
     }
 
     private static String formatStringByCsv(String string) {

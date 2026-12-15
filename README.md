@@ -10,18 +10,40 @@
 
 ## 目录
 
+- [Web UI 截图](#web-ui-截图)
 - [总体说明](#总体说明)
 - [源码说明](#源码说明)
 - [更新日志](#更新日志)
 - [核心特性](#核心特性)
 - [快速开始](#快速开始)
-- [Web UI 截图](#web-ui-截图)
 - [使用指南](#使用指南)
 - [MCP 服务（AI 操控）](#mcp-服务ai-操控)
 - [配置文件](#配置文件)
 - [编译与构建](#编译与构建)
 - [常见问题](#常见问题)
 - [免责声明](#免责声明)
+
+---
+
+## Web UI 截图
+
+> 以下为 `java -jar gsl5.jar web` 启动后的 Web UI 实际界面（演示数据）。
+
+| 主界面（Shell 管理） | 生成 WebShell |
+|---|---|
+| ![主界面](docs/screenshots/webui-main.png) | ![生成 WebShell](docs/screenshots/webui-generate.png) |
+
+| MCP 服务与工具管理 | 插件管理 |
+|---|---|
+| ![MCP 服务与工具管理](docs/screenshots/webui-mcp.png) | ![插件管理](docs/screenshots/webui-plugins.png) |
+
+| 应用设置与用户 | 界面效果 |
+|---|---|
+| ![应用设置与用户](docs/screenshots/webui-settings.png) | ![界面效果](docs/screenshots/webui-effects.png) |
+
+| Shell 工作台 | 新增 Shell 配置 |
+|---|---|
+| ![Shell 工作台](docs/screenshots/webui-workspace.png) | ![新增 Shell 配置](docs/screenshots/webui-shell-form.png) |
 
 ---
 
@@ -35,14 +57,14 @@
 
 | 功能 | 说明 |
 |------|------|
+| Web UI（3.1.9.1 新） | `java -jar gsl5.jar web` 启动内嵌 Undertow HTTP + WebSocket 服务，Vue3 前端浏览器操作全部功能：Shell 管理 / 终端 / 文件 / 数据库 / 插件 / 隧道 / WebShell 生成 / MCP 管理 / 审计；JWT 鉴权（改密吊销旧 token / 账号+IP 限速 / PBKDF2 60 万次） |
+| 多登录页切换 / 自定义登录页 | 内置 8 种登录页：RuoYi（默认）/ JeecgBoot / 天融信 VPN / 奇安信 网神运维 / 明御 APT 预警 / 绿盟 NF 防火墙 / 帆软 数据决策 / HoYoverse；顶部菜单「页面切换」可切换，管理员可上传 ZIP 自定义登录页（iframe sandbox 隔离 + 父页面代登录） |
 | 多平台 WebShell 管理 | JSP / ASPX / PHP / ASP / ASP.NET Core：文件管理、命令执行、数据库操作、批量测试、导入导出 |
 | Shell 一键分享（CV 分享） | 选中 Shell 按 `Ctrl+C` 即复制 `gsl5://` 分享链接（URL / 密码 / 密钥 / 分组等 24 项配置全打包）；对方 `Ctrl+V` 或「目标 → 导入链接」一键导入，自动挂原分组 |
 | MCP 服务（AI 操控） | 内置 SSE + Streamable HTTP（`/mcp`）双端点，Claude Desktop / Claude Code / Codex 一键接入；Shell 管理、命令执行、文件操作、内网横向等 70+ 工具，Bearer Token 鉴权 |
 | MCP 插件工具 | `@McpTool` 注解机制，插件方法自动注册为 MCP 工具：提权（TH_TOOLS）、凭据抓取（Mimikatz）、杀软识别、OA 信息等 10 个工具，全部内存加载不落盘 |
 | MCP 通用插件驱动 / 异步任务 | `plugin_invoke` 反射驱动任意插件，无需逐个封装；`mcp_task_start` → `poll` / `cancel` 把扫描与长耗时操作转为后台任务 |
 | MCP 内网横向 | 以已控 shell 为跳板：情报采集 → 目标侧扫描 → 口令喷洒 → 多协议（SMB / WinRM / SSH / MSSQL / Redis）横向执行 → 工具投递，流量不出网 |
-| Web UI（3.1.9.1 新） | `java -jar gsl5.jar web` 启动内嵌 Undertow HTTP + WebSocket 服务，Vue3 前端在浏览器操作：Shell 管理 / 终端 / 文件 / 数据库 / 插件 / 隧道 / WebShell 生成 / MCP 管理 / 审计；JWT 登录 + 失败锁定 |
-| 登录页风格切换 / 自定义登录页 | 内置 RuoYi 风格（默认）、JeecgBoot 风格、天融信 VPN 风格；登录后顶部菜单「页面切换」随时切换；支持上传 ZIP 静态登录页（index.html + css/js/图片）直接替换登录页 |
 | 土豆提权（potato_tool） | 11 种土豆合并入口：EfsPotato / DeadPotato / GodPotato / SigmaPotato / SharpEfsPotato / PrintSpoofer / JuicyPotatoNG / CoercedPotato / PetitPotam / BadPotato / SweetPotato；原生三种源码编译并内存注入，自动尝试 |
 | 进程内凭据（mimikatz） | 零 CreateProcess：GodPotato → SharpEfsPotato(EFSRPC) → Spooler(MS-RPRN 复刻) → PrintNotify → SweetPotato 令牌通道链；自动检测 RunAsPPL/Credential Guard，sekurlsa 被拒时自动回退 lsadump::sam/cache/secrets |
 | BOF / 反射 DLL | `BofLoader` 支持 x64/x86 COFF（IAT 槽、重定位、Beacon API 垫片，按需 include）；「反射 DLL」页支持原生 PE 手动映射（DllMain/导出）与 .NET Assembly.Load |
@@ -146,8 +168,11 @@ gsl/
   - **插件驱动**：`WebPluginRegistry` 反射驱动桌面插件（ClassLoader / EvalCode / ExecuteAssembly / MemoryShell / PortScan / PostExploit / ShellcodeLoader / Zip 等）
   - **配置项**：`web.bind` / `port` / `jwt_secret` / `session_ttl_minutes` / `shell_idle_ttl_minutes` / `max_upload_mb` / `login_max_failures` / `login_window_seconds` / `login_lock_seconds` / `cors_origin` / `cookie_secure` / `trust_proxy` / `static_dir` / `users`，环境变量 `GSL5_WEB_*`
 - **登录页风格切换 + 自定义登录页**：默认登录页改为 RuoYi 风格（`LoginView` → `login/RuoYiLogin.vue`），另内置 JeecgBoot 风格与原版天融信 VPN 风格（`login/JeecgLogin.vue` / `login/TopSecLogin.vue`）；登录后顶部菜单新增 **页面切换**（`PageSwitchDialog`），可随时切换内置风格并立即查看当前生效项（下次退出登录 / 刷新登录页生效）
-  - **自定义登录页 ZIP**：上传 ZIP（`index.html` 可位于根目录或唯一子目录，可带 css/js/图片）→ 解压到运行目录 `web-pages/<名称>/` → 自动切换，通过 `/custom-page/<名称>/...` 以 iframe 方式嵌入登录页；HTML 响应自动注入 `/custom-login-bridge.js`，捕获表单提交 / `fetch` / XHR 的 login 请求并代理到 `/api/auth/login`，登录成功自动通知父页面进入主界面；页面也可调用 `window.GSL5.login(username, password)`；仅管理员可上传/删除，所有登录用户可切换
-  - 新增后端 `PageThemeService` + `PageThemeApi`（`GET /api/pages`、`POST /api/pages/login-style`、`/api/pages/custom/upload|switch|delete`），`/api/auth/policy` 返回 `loginStyle` / `customPage`；`X-Frame-Options` 调整为 `SAMEORIGIN` 以允许同源 iframe
+  - **自定义登录页 ZIP**：上传 ZIP（`index.html` 可位于根目录或唯一子目录，可带 css/js/图片）→ 解压到运行目录 `web-pages/<名称>/` → 自动切换，通过 `/custom-page/<名称>/...` 以 iframe 方式嵌入登录页；HTML 响应自动注入 `/custom-login-bridge.js`，捕获表单提交 / `fetch` / XHR 的 login 请求并由父页面代调 `/api/auth/login`，登录成功由父页面 `/api/auth/me` 复核后进入主界面；页面也可调用 `window.GSL5.login(username, password)`；登录页切换 / 上传 / 删除仅管理员可操作
+  - **内置 5 个站点风格登录页（新）**：奇安信 网神运维安全管理系统 / 明御 APT 攻击预警平台 / 绿盟 NF 防火墙 / 帆软 数据决策系统 / HoYoverse 账号登录（共 8 种内置风格），均带各自 favicon；修复登录后标签页标题被重置、主站 favicon 缺失问题
+  - **登录页安全**：自定义/内置 iframe 启用 `sandbox="allow-scripts allow-forms"` + 自定义页响应 `Content-Security-Policy: sandbox`，登录凭据仅在父页面提交，`custom-login-bridge.js` 不再接触真实 JWT（只回传用户名/角色）；bridge 仅拦截同源 login 端点；内置登录页表单强制 `method=post onsubmit=return false`；`X-Frame-Options` 仅对 `/custom-page/` 与 `/builtin-login/` 为 `SAMEORIGIN`，其余 `DENY`
+  - 新增后端 `PageThemeService` + `PageThemeApi`（`GET /api/pages`、`POST /api/pages/login-style`、`/api/pages/custom/upload|switch|delete`），`/api/auth/policy` 返回 `loginStyle` / `customPage`；`X-Frame-Options` 按路径区分：仅 `/custom-page/` 与 `/builtin-login/` 为 `SAMEORIGIN`，其余 `DENY`
+- **安全加固（Web / 认证）**：JWT 增加密码版本 `pv`（修改密码立即吊销旧 token）、PBKDF2 12000→600000 次并在登录时自动升级旧 hash、密码最小 8 位、登录失败按账号+IP 双维度限速、未知用户登录时间对齐防枚举；shellId 前后空白绕过 DirectJDBC 管理员校验已修复（规范 shellId 校验）；DirectJDBC SQLite 禁止 `ATTACH/DETACH/PRAGMA/VACUUM/load_extension` 与多语句执行；异步任务与 WebSocket 事件按 owner/admin 隔离且不再广播任务结果；隧道非回环监听需管理员权限且按属主管理；`ShellSession` 类注入缓存改用 SHA-256 版本 key；`ClassLoader` 禁止保留类名；审计日志仅管理员可读且参数脱敏增强；`/api/settings` 不再返回 TLS 私钥/证书；`MemoryShell`/`ZipCompress`/`ShellcodeLoader` 参数与超时校验
 - **MCP**：新增 SSE/Streamable HTTP 传输选择（写 Claude / Codex 配置时可指定 `sse` 或 `http`）与禁用工具列表 `mcp.disabled.tools`；移除 Host 头白名单校验（公网 EIP / 域名直连不再报 403 `HOST_NOT_ALLOWED`）
 - **构建**：新增 `build.ps1` 一键构建（先 `npm run build` 生成前端到 `src/data/web`，再编译 Java 源码并覆盖打包到 `out/artifacts/gsl5_jar/gsl5.jar`；支持 `-SkipFrontend` / `-CompileOnly`）
 - **仓库迁移**：仓库与检查更新地址迁移至 `https://github.com/kali789123/GodzillaSuper`
@@ -294,8 +319,8 @@ gsl/
 ## 核心特性
 
 ### 1. 运行模式
-- **GUI 模式（默认）**：图形化操作界面，启动时可选择数据源（见下表）。
-- **Web 无头模式**：`java -jar gsl5.jar web [port] [bindHost]`，内嵌 Undertow HTTP + WebSocket 服务，浏览器打开 Vue3 Web UI 操作全部功能。默认 `127.0.0.1:8088`；无显示环境可加 `-Dgsl5.headless.mode=web` 让默认入口自动进入 Web 模式。登录页支持多套风格（默认 RuoYi，可在顶部菜单「页面切换」切换 JeecgBoot / 天融信 VPN 或上传 ZIP 自定义登录页）。
+- **Web 无头模式（推荐 / 新）**：`java -jar gsl5.jar web [port] [bindHost]`，内嵌 Undertow HTTP + WebSocket 服务，浏览器打开 Vue3 Web UI 操作全部功能。默认 `127.0.0.1:8088`；无显示环境可加 `-Dgsl5.headless.mode=web` 让默认入口自动进入 Web 模式。内置 8 种登录页（RuoYi 默认 / JeecgBoot / 天融信 VPN / 奇安信 网神运维 / 明御 APT / 绿盟 NF / 帆软数据决策 / HoYoverse），顶部菜单「页面切换」可切换，管理员支持上传 ZIP 自定义登录页。
+- **GUI 模式（默认桌面）**：图形化操作界面，启动时可选择数据源（见下表）。
 - **MCP 无头模式**：`java -jar gsl5.jar mcp [port] [bindHost]`，内置 HTTP/SSE 服务，供 **Claude Desktop / Claude Code / Codex** 等 AI 助手远程调用全部功能。默认 **绑定 `0.0.0.0:9123`（全网卡）**，可指定网卡 IP / `127.0.0.1`。
 
 ### 2. 数据源与团队协作
@@ -350,6 +375,15 @@ gsl/
 ### 0. 环境要求
 - **Java**：JDK / JRE 8 或以上（开发机已验证 `1.8.0_431`）
 
+### 1. 启动 Web 无头模式（浏览器操作）
+```bash
+java -jar gsl5.jar web                    # 默认 127.0.0.1:8088
+java -jar gsl5.jar web 9090               # 自定义端口
+java -jar gsl5.jar web 0.0.0.0:8088       # 绑定全网卡（建议置于 HTTPS 反代之后）
+java -jar gsl5.jar web 0.0.0.0:8088 127.0.0.1  # 端口 + 绑定地址（顺序不限）
+```
+浏览器访问 `http://127.0.0.1:8088`，使用 `config.yaml` 中 `web.users`（或 `auth.users`）账号，或环境变量 `GSL5_WEB_ADMIN_USER` / `GSL5_WEB_ADMIN_PASS` 指定的账号登录。默认登录页为 RuoYi 风格，登录后顶部菜单「页面切换」可切换 8 种内置风格（含奇安信 / 明御 APT / 绿盟 NF / 帆软 / HoYoverse），管理员还可上传 ZIP 自定义登录页。
+
 ### 2. 启动 GUI
 ```bash
 java -jar bin/gsl5.jar
@@ -366,16 +400,7 @@ java -jar bin/gsl5.jar mcp 192.168.1.10:9123
 ```
 然后在 Claude / Codex 的 MCP 配置中添加（详见 [MCP 服务](#mcp-服务ai-操控)）。
 
-### 4. 启动 Web 无头模式（浏览器操作）
-```bash
-java -jar gsl5.jar web                    # 默认 127.0.0.1:8088
-java -jar gsl5.jar web 9090               # 自定义端口
-java -jar gsl5.jar web 0.0.0.0:8088       # 绑定全网卡（建议置于 HTTPS 反代之后）
-java -jar gsl5.jar web 0.0.0.0:8088 127.0.0.1  # 端口 + 绑定地址（顺序不限）
-```
-浏览器访问 `http://127.0.0.1:8088`，使用 `config.yaml` 中 `web.users`（或 `auth.users`）账号，或环境变量 `GSL5_WEB_ADMIN_USER` / `GSL5_WEB_ADMIN_PASS` 指定的账号登录。
-
-### 5. 下载预编译 Release
+### 4. 下载预编译 Release
 - **3.1.9.1（最新）**：Web UI 无头模式（内嵌 Undertow Web 服务 + Vue3 前端，浏览器操作全部功能）+ MCP 移除 Host 白名单 + `build.ps1` 一键构建；包含 3.1.8.2 全部提权/凭据/BOF 能力 — [Release](https://github.com/kali789123/GodzillaSuper/releases/tag/3.1.9.1) · [jar](https://github.com/kali789123/GodzillaSuper/releases/download/3.1.9.1/gsl5.jar)
 - **3.1.8.2**：potato_tool 全量土豆 + 进程内 mimikatz（通道链/LSA 保护回退）+ BOF 加载器（x64/x86）+ 反射 DLL 页 + MCP 大文件分块下载 + Java 内存凭据扫描；体积 87MB → 74MB（仅去掉重复 qqwry.ipdb，sqlite 平台原生库全部保留） — [Release](https://github.com/kali789123/GodzillaSuper/releases/tag/3.1.8.2) · [jar](https://github.com/kali789123/GodzillaSuper/releases/download/3.1.8.2/gsl5.jar)
 - **3.1.8.1**：内存马 `tomcat.jar` + PHP 超级终端/数据库编码修复 + 生成后缀 `.null` 修复 + 界面调优（移除 NodeJS 载荷） — [Release](https://github.com/kali789123/GodzillaSuper/releases/tag/3.1.8.1) · [jar](https://github.com/kali789123/GodzillaSuper/releases/download/3.1.8.1/gsl5.jar)
@@ -389,28 +414,6 @@ java -jar gsl5.jar web 0.0.0.0:8088 127.0.0.1  # 端口 + 绑定地址（顺序�
 - **3.1.2**：命令回显修复 + JNI 自动加载 — [Release](https://github.com/kali789123/GodzillaSuper/releases/tag/3.1.2) · [jar](https://github.com/kali789123/GodzillaSuper/releases/download/3.1.2/gsl5.jar)
 - **3.1.1**：PHP 免杀 0KB 修复 — [Release](https://github.com/kali789123/GodzillaSuper/releases/tag/3.1.1) · [jar](https://github.com/kali789123/GodzillaSuper/releases/download/3.1.1/gsl5.jar)
 - **3.1.0**：NetCore + 全局 MCP — [Release](https://github.com/kali789123/GodzillaSuper/releases/tag/3.1.0) · [jar](https://github.com/kali789123/GodzillaSuper/releases/download/3.1.0/gsl5.jar)
-
----
-
-## Web UI 截图
-
-> 以下为 `java -jar gsl5.jar web` 启动后的 Web UI 实际界面（演示数据）。
-
-| 主界面（Shell 管理） | 生成 WebShell |
-|---|---|
-| ![主界面](docs/screenshots/webui-main.png) | ![生成 WebShell](docs/screenshots/webui-generate.png) |
-
-| MCP 服务与工具管理 | 插件管理 |
-|---|---|
-| ![MCP 服务与工具管理](docs/screenshots/webui-mcp.png) | ![插件管理](docs/screenshots/webui-plugins.png) |
-
-| 应用设置与用户 | 界面效果 |
-|---|---|
-| ![应用设置与用户](docs/screenshots/webui-settings.png) | ![界面效果](docs/screenshots/webui-effects.png) |
-
-| Shell 工作台 | 新增 Shell 配置 |
-|---|---|
-| ![Shell 工作台](docs/screenshots/webui-workspace.png) | ![新增 Shell 配置](docs/screenshots/webui-shell-form.png) |
 
 ---
 

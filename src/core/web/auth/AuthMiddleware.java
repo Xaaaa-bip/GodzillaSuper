@@ -71,7 +71,7 @@ public final class AuthMiddleware implements HttpHandler {
     private void applySecurityHeaders(HttpServerExchange exchange) {
         HeaderMap headers = exchange.getResponseHeaders();
         headers.put(X_CONTENT_TYPE_OPTIONS, "nosniff");
-        headers.put(X_FRAME_OPTIONS, "DENY");
+        headers.put(X_FRAME_OPTIONS, "SAMEORIGIN");
         headers.put(REFERRER_POLICY, "no-referrer");
 
         String path = exchange.getRequestPath();

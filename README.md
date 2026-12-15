@@ -40,6 +40,7 @@
 | MCP 插件工具 | `@McpTool` 注解机制，插件方法自动注册为 MCP 工具：提权（TH_TOOLS）、凭据抓取（Mimikatz）、杀软识别、OA 信息等 10 个工具，全部内存加载不落盘 |
 | MCP 通用插件驱动 / 异步任务 | `plugin_invoke` 反射驱动任意插件，无需逐个封装；`mcp_task_start` → `poll` / `cancel` 把扫描与长耗时操作转为后台任务 |
 | MCP 内网横向 | 以已控 shell 为跳板：情报采集 → 目标侧扫描 → 口令喷洒 → 多协议（SMB / WinRM / SSH / MSSQL / Redis）横向执行 → 工具投递，流量不出网 |
+| Web UI（3.9.1 新） | `java -jar gsl5.jar web` 启动内嵌 Undertow HTTP + WebSocket 服务，Vue3 前端在浏览器操作：Shell 管理 / 终端 / 文件 / 数据库 / 插件 / 隧道 / WebShell 生成 / MCP 管理 / 审计；JWT 登录 + 失败锁定 |
 | 土豆提权（potato_tool） | 11 种土豆合并入口：EfsPotato / DeadPotato / GodPotato / SigmaPotato / SharpEfsPotato / PrintSpoofer / JuicyPotatoNG / CoercedPotato / PetitPotam / BadPotato / SweetPotato；原生三种源码编译并内存注入，自动尝试 |
 | 进程内凭据（mimikatz） | 零 CreateProcess：GodPotato → SharpEfsPotato(EFSRPC) → Spooler(MS-RPRN 复刻) → PrintNotify → SweetPotato 令牌通道链；自动检测 RunAsPPL/Credential Guard，sekurlsa 被拒时自动回退 lsadump::sam/cache/secrets |
 | BOF / 反射 DLL | `BofLoader` 支持 x64/x86 COFF（IAT 槽、重定位、Beacon API 垫片，按需 include）；「反射 DLL」页支持原生 PE 手动映射（DllMain/导出）与 .NET Assembly.Load |
@@ -70,6 +71,7 @@
 - MCP 内网横向工具包：`net_recon` / `net_scan` / `cred_spray` / `pivot_exec` / `pivot_tool`，以已控 shell 为跳板（dev）
 - 界面自定义配色（12 个色项，取色器即改）+「界面效果」顶部一级菜单（dev）
 - PolicyProbe 插件：目标进程内探测 AppLocker / SRP / WDAC 策略（dev）
+- Web UI 无头模式：内嵌 Undertow Web 服务 + Vue3 前端（3.9.1）
 
 **修复**：
 - PHP 混淆乱码、DisplayName 中文乱码（PHP/JSP/C# 连带修复，3.1.5）
@@ -99,6 +101,7 @@ gsl/
 │   │   ├── shell/                      # ShellEntity 等
 │   │   ├── shellprocessor/             # ASP/PHP/JSP/C# 编码与变形处理器
 │   │   ├── c2profile/                  # C2 配置模板
+│   │   ├── web/                        # Web 无头模式：Undertow HTTP/WS API、JWT 鉴权、会话/隧道/异步任务、Web 插件驱动
 │   │   └── ui/                         # MainActivity、StartupModeDialog、ShellFileManager 等
 │   ├── shells/
 │   │   ├── channel/          # 请求通道（HTTP 直连 / C2 Profile）
@@ -106,8 +109,10 @@ gsl/
 │   │   ├── cryptions/        # 流量加密器（JavaAes / csharpAes / phpXor / aspXor / netcore）
 │   │   └── plugins/          # 插件（java / csharp / netcore / asp / php / generic + assets 目标端模块）
 │   ├── util/                 # HTTP 客户端、IP 库、工具函数
-│   ├── data/                 # 内置资源（av.json、qqwry.ipdb）
+│   ├── data/                 # 内置资源（av.json、qqwry.ipdb、data/web 前端构建产物）
 │   └── META-INF/             # 打包清单（Main-Class: core.Gsl5Main）
+├── web-ui/                  # Vue3 + TypeScript + Vite 前端源码（构建输出到 src/data/web）
+└── build.ps1                # 一键构建脚本（前端 npm build + Java 编译 + 覆盖式打包 jar）
 ```
 
 | 目录 | 作用 |
@@ -116,6 +121,8 @@ gsl/
 | `src/shells/payloads/` | 各语言动态载荷源码（Java / C# / NetCore），生成 WebShell 时编译打包进载荷 |
 | `src/shells/cryptions/` | 流量加密器源码（JAVA_AES_BASE64 / CSHARP_AES_BASE64 / PHP_XOR / ASP_XOR / NETCORE_AES_BASE64 等） |
 | `src/shells/plugins/` | 插件工具（TH_TOOLS / Mimikatz / OaTools / Useradd / ShellAvscan / McpService 等）；按目标语言分子目录，`generic/` 为应用级（MCP 服务），`assets/` 为目标端模块源码 |
+| `src/core/web/` | Web 无头模式后端：`WebServerBootstrap`（Undertow 路由）、`WebConfig`、JWT 认证（`auth/`）、REST API（`api/`）、Shell 会话（`session/`）、隧道（`tunnel/`）、Web 插件驱动（`plugin/`） |
+| `web-ui/` | Web UI 前端（Vue3 + Vite + xterm + Monaco），`npm run build` 输出到 `src/data/web` 并打进 jar |
 | `src/shells/channel/` | 请求通道实现（HTTP 直连 / C2 Profile 通道） |
 | `src/util/` | 通用工具（HTTP 客户端、纯真 IP 库、工具函数） |
 | `src/data/` | 内置资源（`av.json` 杀软指纹、`qqwry.ipdb` IP 地理位置库） |
@@ -127,6 +134,19 @@ gsl/
 ---
 
 ## 更新日志
+
+### 3.9.1（2026-12-15）
+
+- **Web UI 无头模式（新）**：`java -jar gsl5.jar web [port] [bindHost]` 启动内嵌 Undertow HTTP + WebSocket 服务（默认 `127.0.0.1:8088`），浏览器操作全部功能；Vue3 + TypeScript + Vite 前端源码在 `web-ui/`，构建产物打包进 `src/data/web`
+  - **鉴权**：账号密码登录（`config.yaml` 的 `web.users` / `auth.users`，或环境变量 `GSL5_WEB_ADMIN_USER` / `GSL5_WEB_ADMIN_PASS`），JWT 会话（`session_ttl_minutes` 默认 720 分钟）；登录失败锁定（默认 300 秒窗口 20 次失败锁 60 秒）；支持改密 / 解锁 / 登出
+  - **前端功能页**：主桌面、Shell 管理（增删改查/分组/测试/分享导入 `gsl5://`）、WebShell 生成、交互终端（xterm + WebSocket）、文件管理（流式上传/下载、Monaco 编辑器在线编辑、远程下载、执行）、数据库（连接配置/测试/SQL 模板/结果表）、插件管理、C2 Profile 管理、隧道管理、MCP 管理、操作审计 / 异步任务、存活扫描、Netstat、设置与界面效果
+  - **后端 API**：`/api/health`、`/api/auth/*`（login/logout/me/policy/unlock/password）、`/api/shells/*`（列表、增删改、测试、批量测试、命令执行、文件读写/上传/下载/执行、数据库、WebShell 生成、分享链接）、`/api/groups`、`/ws`（终端与事件推送）、隧道与审计接口
+  - **插件驱动**：`WebPluginRegistry` 反射驱动桌面插件（ClassLoader / EvalCode / ExecuteAssembly / MemoryShell / PortScan / PostExploit / ShellcodeLoader / Zip 等）
+  - **配置项**：`web.bind` / `port` / `jwt_secret` / `session_ttl_minutes` / `shell_idle_ttl_minutes` / `max_upload_mb` / `login_max_failures` / `login_window_seconds` / `login_lock_seconds` / `cors_origin` / `cookie_secure` / `trust_proxy` / `static_dir` / `users`，环境变量 `GSL5_WEB_*`
+- **MCP**：新增 SSE/Streamable HTTP 传输选择（写 Claude / Codex 配置时可指定 `sse` 或 `http`）与禁用工具列表 `mcp.disabled.tools`；移除 Host 头白名单校验（公网 EIP / 域名直连不再报 403 `HOST_NOT_ALLOWED`）
+- **构建**：新增 `build.ps1` 一键构建（先 `npm run build` 生成前端到 `src/data/web`，再编译 Java 源码并覆盖打包到 `out/artifacts/gsl5_jar/gsl5.jar`；支持 `-SkipFrontend` / `-CompileOnly`）
+- **仓库迁移**：仓库与检查更新地址迁移至 `https://github.com/kali789123/GodzillaSuper`
+- 其余能力与 3.1.8.2 一致（potato_tool 11 种土豆 / 进程内 mimikatz + LSA 保护回退 / BOF / 反射 DLL / MemCredScan / MCP 分块下载）
 
 ### 3.1.8.2（2026-12-03）
 
@@ -268,8 +288,9 @@ gsl/
 
 ## 核心特性
 
-### 1. 双运行模式
+### 1. 运行模式
 - **GUI 模式（默认）**：图形化操作界面，启动时可选择数据源（见下表）。
+- **Web 无头模式**：`java -jar gsl5.jar web [port] [bindHost]`，内嵌 Undertow HTTP + WebSocket 服务，浏览器打开 Vue3 Web UI 操作全部功能。默认 `127.0.0.1:8088`；无显示环境可加 `-Dgsl5.headless.mode=web` 让默认入口自动进入 Web 模式。
 - **MCP 无头模式**：`java -jar gsl5.jar mcp [port] [bindHost]`，内置 HTTP/SSE 服务，供 **Claude Desktop / Claude Code / Codex** 等 AI 助手远程调用全部功能。默认 **绑定 `0.0.0.0:9123`（全网卡）**，可指定网卡 IP / `127.0.0.1`。
 
 ### 2. 数据源与团队协作
@@ -340,8 +361,18 @@ java -jar bin/gsl5.jar mcp 192.168.1.10:9123
 ```
 然后在 Claude / Codex 的 MCP 配置中添加（详见 [MCP 服务](#mcp-服务ai-操控)）。
 
-### 4. 下载预编译 Release
-- **3.1.8.2（最新）**：potato_tool 全量土豆 + 进程内 mimikatz（通道链/LSA 保护回退）+ BOF 加载器（x64/x86）+ 反射 DLL 页 + MCP 大文件分块下载 + Java 内存凭据扫描；体积 87MB → 74MB（仅去掉重复 qqwry.ipdb，sqlite 平台原生库全部保留） — [Release](https://github.com/kali789123/GodzillaSuper/releases/tag/3.1.8.2) · [jar](https://github.com/kali789123/GodzillaSuper/releases/download/3.1.8.2/gsl5.jar)
+### 4. 启动 Web 无头模式（浏览器操作）
+```bash
+java -jar gsl5.jar web                    # 默认 127.0.0.1:8088
+java -jar gsl5.jar web 9090               # 自定义端口
+java -jar gsl5.jar web 0.0.0.0:8088       # 绑定全网卡（建议置于 HTTPS 反代之后）
+java -jar gsl5.jar web 0.0.0.0:8088 127.0.0.1  # 端口 + 绑定地址（顺序不限）
+```
+浏览器访问 `http://127.0.0.1:8088`，使用 `config.yaml` 中 `web.users`（或 `auth.users`）账号，或环境变量 `GSL5_WEB_ADMIN_USER` / `GSL5_WEB_ADMIN_PASS` 指定的账号登录。
+
+### 5. 下载预编译 Release
+- **3.9.1（最新）**：Web UI 无头模式（内嵌 Undertow Web 服务 + Vue3 前端，浏览器操作全部功能）+ MCP 移除 Host 白名单 + `build.ps1` 一键构建；包含 3.1.8.2 全部提权/凭据/BOF 能力 — [Release](https://github.com/kali789123/GodzillaSuper/releases/tag/3.9.1) · [jar](https://github.com/kali789123/GodzillaSuper/releases/download/3.9.1/gsl5.jar)
+- **3.1.8.2**：potato_tool 全量土豆 + 进程内 mimikatz（通道链/LSA 保护回退）+ BOF 加载器（x64/x86）+ 反射 DLL 页 + MCP 大文件分块下载 + Java 内存凭据扫描；体积 87MB → 74MB（仅去掉重复 qqwry.ipdb，sqlite 平台原生库全部保留） — [Release](https://github.com/kali789123/GodzillaSuper/releases/tag/3.1.8.2) · [jar](https://github.com/kali789123/GodzillaSuper/releases/download/3.1.8.2/gsl5.jar)
 - **3.1.8.1**：内存马 `tomcat.jar` + PHP 超级终端/数据库编码修复 + 生成后缀 `.null` 修复 + 界面调优（移除 NodeJS 载荷） — [Release](https://github.com/kali789123/GodzillaSuper/releases/tag/3.1.8.1) · [jar](https://github.com/kali789123/GodzillaSuper/releases/download/3.1.8.1/gsl5.jar)
 - **3.1.8**：JDK 6–17 全兼容 + 达梦/人大金仓内置 + PHP 无 exec 命令执行 + C2 容器链（PNG/GIF/PDF）修复 + C# 载荷对抗升级 + 界面与快捷键改版 — [Release](https://github.com/kali789123/GodzillaSuper/releases/tag/3.1.8) · [jar](https://github.com/kali789123/GodzillaSuper/releases/download/3.1.8/gsl5.jar)
 - **3.1.7.1**：生成窗口免弹窗 + 综合插件乱码修复 + 文件管理执行/防连点 + MCP 数据库工具 — [Release](https://github.com/kali789123/GodzillaSuper/releases/tag/3.1.7.1) · [jar](https://github.com/kali789123/GodzillaSuper/releases/download/3.1.7.1/gsl5.jar)
@@ -567,6 +598,13 @@ url = "http://127.0.0.1:9123/sse"
 
 `config.yaml` 结构示例（**请替换为你的真实连接信息**）：
 ```yaml
+web:                      # Web UI（java -jar gsl5.jar web）
+  bind: 127.0.0.1
+  port: 8088
+  users:
+    admin: <your-password>
+  max_upload_mb: 100
+  session_ttl_minutes: 720
 server:
   port: 9123              # MCP HTTP 服务端口
   auth:
@@ -615,7 +653,14 @@ cd out/production/gsl5 && jar cf gsl5.jar *
 jar uf out/artifacts/gsl5_jar/gsl5.jar shells/plugins/generic/McpService.class
 ```
 
-构建产物输出到 `out/production/gsl5/`（class）与 `out/artifacts/gsl5_jar/gsl5.jar`（jar）。`lib/`（ASM、PostgreSQL 等）与 `bin/`（okhttp、kotlin-stdlib 等）依赖需自行准备。
+构建产物输出到 `out/production/gsl5/`（class）与 `out/artifacts/gsl5_jar/gsl5.jar`（jar）。`lib/`（ASM、PostgreSQL、Undertow 等）与 `bin/`（okhttp、kotlin-stdlib 等）依赖需自行准备。
+
+**一键构建（推荐，含 Web UI 前端）**：
+```powershell
+.uild.ps1                 # 先 npm run build 生成 web-ui → src/data/web，再编译并打包 jar
+.uild.ps1 -SkipFrontend   # 跳过前端构建（沿用 src/data/web 现有产物）
+.uild.ps1 -CompileOnly    # 只编译 Java，不打包 jar
+```
 
 ---
 

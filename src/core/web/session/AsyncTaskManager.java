@@ -152,7 +152,7 @@ public final class AsyncTaskManager {
                 task.workerThread = null;
                 Thread.interrupted();
                 task.updatedAt = System.currentTimeMillis();
-                emitTaskEvent("task.done", task.toMap(true));
+                emitTaskEvent("task.done", task.toMap(false));
             }
         });
         return task;
@@ -170,7 +170,7 @@ public final class AsyncTaskManager {
             t.status = "CANCELLED";
             t.message = "Cancellation requested";
             t.updatedAt = System.currentTimeMillis();
-            emitTaskEvent("task.done", t.toMap(true));
+            emitTaskEvent("task.done", t.toMap(false));
         }
         Future<?> f = t.future;
         if (f != null) {

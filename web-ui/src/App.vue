@@ -733,6 +733,7 @@ function onQuickAction(act: string) {
 }
 
 async function onLoggedIn(u: UserInfo) {
+  document.title = '综合业务管理系统';
   user.value = u;
   pushLog('系统', '登录成功', `当前操作员: ${u.username} (${u.role})`, 'ok');
   await loadAll();

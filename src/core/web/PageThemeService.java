@@ -79,7 +79,11 @@ public final class PageThemeService {
     public static String normalizeStyle(String style) {
         if (style == null) return DEFAULT_STYLE;
         String s = style.trim().toLowerCase(Locale.ROOT);
-        if ("jeecg".equals(s) || "topsec".equals(s) || "ruoyi".equals(s)) return s;
+        if ("ruoyi".equals(s) || "jeecg".equals(s) || "topsec".equals(s)
+                || "qax".equals(s) || "dbapp".equals(s) || "nsfocus".equals(s)
+                || "finereport".equals(s) || "hoyoverse".equals(s)) {
+            return s;
+        }
         return DEFAULT_STYLE;
     }
 
@@ -99,6 +103,11 @@ public final class PageThemeService {
         list.add(styleItem("ruoyi", "RuoYi 风格", "若依后台管理系统风格登录页（默认）"));
         list.add(styleItem("jeecg", "JeecgBoot 风格", "JeecgBoot 企业级低代码平台风格登录页"));
         list.add(styleItem("topsec", "天融信 VPN 风格", "原版天融信下一代 VPN 登录页"));
+        list.add(styleItem("qax", "奇安信 网神运维安全管理系统", "奇安信网神运维安全管理系统风格登录页"));
+        list.add(styleItem("dbapp", "明御 APT 攻击预警平台", "安恒 明御APT攻击预警平台风格登录页"));
+        list.add(styleItem("nsfocus", "绿盟 NF 防火墙", "绿盟 NSFOCUS Firewall 风格登录页"));
+        list.add(styleItem("finereport", "帆软 数据决策系统", "帆软 FineReport 数据决策系统风格登录页"));
+        list.add(styleItem("hoyoverse", "HoYoverse 账号登录", "HoYoverse 账号登录风格登录页"));
         return list;
     }
 
@@ -491,6 +500,9 @@ public final class PageThemeService {
                 }
                 data = html.getBytes(StandardCharsets.UTF_8);
                 exchange.getResponseHeaders().put(Headers.CACHE_CONTROL, "no-cache");
+                exchange.getResponseHeaders().put(
+                        io.undertow.util.HttpString.tryFromString("Content-Security-Policy"),
+                        "sandbox allow-scripts allow-forms");
             } else {
                 exchange.getResponseHeaders().put(Headers.CACHE_CONTROL, "public, max-age=3600");
             }

@@ -175,6 +175,31 @@ public final class DirectJdbcHelper {
         return u;
     }
 
+    public static void validateSqliteStatement(String sql) {
+        if (sql == null) throw new IllegalArgumentException("SQL is required");
+        String s = sql.replaceAll("(?s)/\\*.*?\\*/", " ");
+        s = s.replaceAll("--[^\\r\\n]*", " ");
+        s = s.trim();
+        while (s.endsWith(";")) {
+            s = s.substring(0, s.length() - 1).trim();
+        }
+        if (s.indexOf(';') >= 0) {
+            throw new IllegalArgumentException("SQLite direct mode allows a single statement only");
+        }
+        String upper = s.toUpperCase(Locale.ROOT);
+        String[] patterns = new String[]{
+                "\\bATTACH\\b", "\\bDETACH\\b", "\\bPRAGMA\\b", "\\bVACUUM\\b",
+                "\\bLOAD_EXTENSION\\b", "\\bREADFILE\\b", "\\bWRITEFILE\\b",
+                "\\bFTS3_TOKENIZER\\b", "\\bZIPFILE\\b", "\\bSQLITE_DBPAGE\\b",
+                "\\bSQLITE_DBSTATUS\\b", "\\bEDIT\\s*\\(", "CREATE\\s+VIRTUAL\\s+TABLE"
+        };
+        for (String pat : patterns) {
+            if (java.util.regex.Pattern.compile(pat).matcher(upper).find()) {
+                throw new IllegalArgumentException("Forbidden SQLite statement/keyword in direct mode: " + pat);
+            }
+        }
+    }
+
     public static String inferDbType(String url) {
         if (url == null) return "mysql";
         String low = url.trim().toLowerCase(Locale.ROOT);
@@ -275,6 +300,9 @@ public final class DirectJdbcHelper {
 
     public static Map<String, Object> execSql(ShellEntity sh, DbInfo info, String execType, String sql) throws SQLException {
         String url = resolveExecutionUrl(sh, info);
+        if ("sqlite".equalsIgnoreCase(inferDbType(url))) {
+            validateSqliteStatement(sql);
+        }
         String user = (info != null && info.getUsername() != null && !info.getUsername().isEmpty())
                 ? info.getUsername() : sh.getPassword();
         String pass = (info != null && info.getPassword() != null && !info.getPassword().isEmpty())
@@ -333,7 +361,10 @@ public final class DirectJdbcHelper {
         }
     }
 
+    private static volatile boolean driversLoaded = false;
+
     private static synchronized void ensureDriversLoaded() {
+        if (driversLoaded) return;
         ClassLoader pluginCl = ApplicationContext.getPluginClassLoader();
         if (pluginCl == null) return;
         try {
@@ -344,6 +375,7 @@ public final class DirectJdbcHelper {
                 } catch (Throwable ignored) {
                 }
             }
+            driversLoaded = true;
         } catch (Throwable ignored) {
         }
     }

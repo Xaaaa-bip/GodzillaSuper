@@ -63,6 +63,9 @@ public final class PluginApi {
     public void execute(HttpServerExchange exchange) throws Exception {
         String shellId = WebJson.pathParam(exchange, "id");
         String pluginId = WebJson.pathParam(exchange, "pluginId");
+        if (shellId == null || shellId.isEmpty() || !shellId.equals(shellId.trim())) {
+            throw new IllegalArgumentException("Invalid shellId");
+        }
         core.shell.ShellEntity meta = core.Db.getOneShell(shellId);
         if (meta != null && (core.web.session.DirectJdbcHelper.isDirectJdbc(meta)
                 || core.web.session.DirectJdbcHelper.looksLikeJdbcUrl(meta.getUrl()))) {
@@ -264,6 +267,10 @@ public final class PluginApi {
                     FormData.FormValue fv = data.getFirst(key);
                     if (fv == null) continue;
                     if (fv.isFileItem()) {
+                        long fsize = fv.getFileItem().getFileSize();
+                        if (fsize > 32L * 1024L * 1024L) {
+                            throw new IllegalArgumentException("Plugin upload parameter exceeds 32MB limit");
+                        }
                         Path tmp = Files.createTempFile("gsl5_plg_", ".bin");
                         try {
                             fv.getFileItem().write(tmp);
@@ -300,9 +307,15 @@ public final class PluginApi {
         for (Map.Entry<String, Object> e : params.entrySet()) {
             String k = e.getKey();
             String v = e.getValue() == null ? "" : String.valueOf(e.getValue());
-            if (k.toLowerCase().contains("base64") && v.length() > 64) {
+            String kl = k == null ? "" : k.toLowerCase(java.util.Locale.ROOT);
+            boolean sensitive = kl.contains("pass") || kl.contains("secret") || kl.contains("token")
+                    || kl.contains("apikey") || kl.contains("api_key") || kl.contains("privatekey")
+                    || kl.equals("key") || kl.equals("user") || kl.equals("username")
+                    || kl.equals("command") || kl.equals("cmd") || kl.equals("mzkcommand")
+                    || kl.equals("code") || kl.equals("args") || kl.equals("dllarg") || kl.equals("bofargs");
+            if (kl.contains("base64") && v.length() > 64) {
                 copy.put(k, "<" + v.length() + " chars>");
-            } else if (k.toLowerCase().contains("password") || k.toLowerCase().contains("secret")) {
+            } else if (sensitive) {
                 copy.put(k, "***");
             } else {
                 copy.put(k, v.length() > 160 ? v.substring(0, 160) + "..." : v);

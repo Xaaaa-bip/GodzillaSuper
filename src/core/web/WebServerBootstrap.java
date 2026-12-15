@@ -59,7 +59,7 @@ public final class WebServerBootstrap {
             AuthService authService = new AuthService(config);
             ShellSessionManager sessionManager = new ShellSessionManager(config.shellIdleTtlMinutes);
             AsyncTaskManager taskManager = new AsyncTaskManager();
-            EventsWsHandler eventsWs = new EventsWsHandler();
+            EventsWsHandler eventsWs = new EventsWsHandler(authService);
             taskManager.setEventSink(eventsWs::broadcast);
 
             TunnelManager tunnelManager = new TunnelManager(sessionManager, taskManager);

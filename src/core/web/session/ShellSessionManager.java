@@ -28,11 +28,19 @@ public final class ShellSessionManager {
         this.reaper.scheduleAtFixedRate(this::evictIdleSessions, 60L, 60L, TimeUnit.SECONDS);
     }
 
-    public ShellSession getOrCreate(String shellId) {
-        if (shellId == null || shellId.trim().isEmpty()) {
+    private static String canonicalShellId(String shellId) {
+        if (shellId == null || shellId.isEmpty()) {
             throw new IllegalArgumentException("shellId is required");
         }
-        return sessions.computeIfAbsent(shellId.trim(), ShellSession::new);
+        if (!shellId.equals(shellId.trim())) {
+            throw new IllegalArgumentException("Invalid shellId");
+        }
+        return shellId;
+    }
+
+    public ShellSession getOrCreate(String shellId) {
+        String id = canonicalShellId(shellId);
+        return sessions.computeIfAbsent(id, ShellSession::new);
     }
 
     public ShellEntity requireInitialized(String shellId) {
@@ -53,19 +61,22 @@ public final class ShellSessionManager {
     }
 
     public Map<String, Object> testAndInit(String shellId) {
-        invalidate(shellId);
-        ShellSession session = getOrCreate(shellId);
+        String id = canonicalShellId(shellId);
+        invalidate(id);
+        ShellSession session = getOrCreate(id);
         ShellEntity sh = session.ensureInitialized();
         Map<String, Object> info = session.refreshBasicsSnapshot(sh);
         Map<String, Object> out = new LinkedHashMap<String, Object>(info);
-        out.put("shellId", shellId);
+        out.put("shellId", id);
         out.put("connected", true);
         return out;
     }
 
     public void invalidate(String shellId) {
         if (shellId == null) return;
-        ShellSession removed = sessions.remove(shellId.trim());
+        String id = shellId.trim();
+        if (id.isEmpty() || !id.equals(shellId)) return;
+        ShellSession removed = sessions.remove(id);
         if (removed != null) {
             removed.closeQuietly();
         }

@@ -2,20 +2,28 @@
   if (window.__gsl5LoginBridgeLoaded) return;
   window.__gsl5LoginBridgeLoaded = true;
 
-  var LOGIN_API = '/api/auth/login';
-  var ME_API = '/api/auth/me';
-  var inIframe = window.parent && window.parent !== window;
+  var IN_IFRAME = window.parent && window.parent !== window;
+  var BASE_ORIGIN = (function () {
+    try { return new URL(window.location.href).origin; } catch (e) { return window.location.origin; }
+  })();
+  var DIRECT_DIRECT_ALLOWED = !IN_IFRAME && window.location.pathname.indexOf('/builtin-login/') === 0;
+
+  function safeUser(user) {
+    var u = user || {};
+    return { username: String(u.username || ''), role: String(u.role || 'operator') };
+  }
 
   function postSuccess(user) {
+    var u = safeUser(user);
     try {
-      if (inIframe) {
-        window.parent.postMessage({ type: 'gsl5-login-success', user: user }, window.location.origin);
+      if (IN_IFRAME) {
+        window.parent.postMessage({ type: 'gsl5-login-success', user: u }, '*');
       }
     } catch (e) {}
     try {
-      window.dispatchEvent(new CustomEvent('gsl5-login-success', { detail: user }));
+      window.dispatchEvent(new CustomEvent('gsl5-login-success', { detail: u }));
     } catch (e) {}
-    if (!inIframe) {
+    if (!IN_IFRAME) {
       setTimeout(function () { window.location.href = '/'; }, 150);
     }
   }
@@ -38,6 +46,19 @@
         if (d.parentNode) d.parentNode.removeChild(d);
       }, 3500);
     } catch (e) {}
+  }
+
+  function resolveUrl(u) {
+    try { return new URL(u, window.location.href); } catch (e) { return null; }
+  }
+
+  function isLoginEndpoint(url) {
+    var p = resolveUrl(url);
+    if (!p) return false;
+    if (p.origin !== BASE_ORIGIN) return false;
+    var path = p.pathname.toLowerCase();
+    if (path.indexOf('/api/auth/') === 0) return false;
+    return /(^|\/)login(\/|$)/.test(path);
   }
 
   function pickValue(obj, keys) {
@@ -83,8 +104,39 @@
     return parseCreds(body);
   }
 
-  function realLogin(creds) {
-    return fetch(LOGIN_API, {
+  function requestParentLogin(creds) {
+    if (!IN_IFRAME) {
+      return Promise.resolve({ ok: false, message: '请通过系统登录入口访问' });
+    }
+    return new Promise(function (resolve) {
+      var id = 'r' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+      var done = false;
+      var timer = setTimeout(function () {
+        if (done) return;
+        done = true;
+        window.removeEventListener('message', onMsg);
+        resolve({ ok: false, message: '登录请求超时' });
+      }, 15000);
+      function onMsg(ev) {
+        if (ev.source !== window.parent) return;
+        var d = ev.data;
+        if (!d || d.type !== 'gsl5-login-result' || d.requestId !== id) return;
+        if (done) return;
+        done = true;
+        clearTimeout(timer);
+        window.removeEventListener('message', onMsg);
+        resolve({ ok: !!d.ok, message: d.message || '' });
+      }
+      window.addEventListener('message', onMsg);
+      window.parent.postMessage(
+        { type: 'gsl5-login-submit', requestId: id, username: creds.username, password: creds.password },
+        '*'
+      );
+    });
+  }
+
+  function directLogin(creds) {
+    return fetch('/api/auth/login', {
       method: 'POST',
       credentials: 'include',
       headers: { 'Content-Type': 'application/json' },
@@ -98,35 +150,70 @@
     });
   }
 
+  function doLogin(creds) {
+    if (!creds || !String(creds.username || '').trim() || !String(creds.password || '')) {
+      return Promise.resolve({ ok: false, message: '请输入用户名和密码' });
+    }
+    if (IN_IFRAME) {
+      return requestParentLogin({
+        username: String(creds.username).trim(),
+        password: String(creds.password)
+      });
+    }
+    if (!DIRECT_DIRECT_ALLOWED) {
+      return Promise.resolve({ ok: false, message: '请通过系统登录入口访问' });
+    }
+    return directLogin({ username: String(creds.username).trim(), password: String(creds.password) })
+      .then(function (res) {
+        if (res.ok) {
+          var u = (res.json && res.json.data) || {};
+          postSuccess({ username: u.username || creds.username, role: u.role || 'operator' });
+          return { ok: true, message: '' };
+        }
+        var msg = (res.json && (res.json.error || res.json.message)) || '用户名或密码错误';
+        return { ok: false, message: msg };
+      })
+      .catch(function () {
+        return { ok: false, message: '登录请求失败' };
+      });
+  }
+
   function handleCreds(creds) {
-    return realLogin(creds).then(function (res) {
-      if (res.ok) {
-        var user = (res.json && res.json.data) || { username: creds.username, role: 'admin' };
-        postSuccess(user);
-        return { ok: true, data: user };
-      }
-      var msg = (res.json && (res.json.error || res.json.message)) || '用户名或密码错误';
-      showError(msg);
-      return { ok: false, message: msg };
-    }).catch(function () {
-      showError('登录请求失败');
-      return { ok: false, message: '登录请求失败' };
+    return doLogin(creds).then(function (res) {
+      if (!res.ok) showError(res.message || '登录失败');
+      return res;
     });
   }
 
   window.GSL5 = window.GSL5 || {};
   window.GSL5.login = function (username, password) {
-    return handleCreds({ username: String(username || ''), password: String(password || '') });
+    return handleCreds({ username: String(username || ''), password: String(password || '') }).then(function (res) {
+      if (res.ok) {
+        return {
+          ok: true,
+          data: {
+            username: String(username || '').trim(),
+            role: 'operator'
+          }
+        };
+      }
+      return { ok: false, message: res.message || '登录失败' };
+    });
   };
   window.GSL5.me = function () {
-    return fetch(ME_API, { credentials: 'include' }).then(function (r) { return r.json(); });
+    return fetch('/api/auth/me', { credentials: 'include' }).then(function (r) { return r.json(); });
   };
 
-  // Auto-intercept login form submits (capture phase, so page-side handlers don't block us).
+  // Auto-intercept login form submits (capture phase) on same-origin / local forms only.
   document.addEventListener('submit', function (ev) {
     var form = ev.target;
     if (!form || form.tagName !== 'FORM') return;
     if (form.hasAttribute('data-gsl5-ignore')) return;
+    var action = form.getAttribute('action');
+    if (action && action !== '#' && !/^javascript:/i.test(action)) {
+      var au = resolveUrl(action);
+      if (!au || au.origin !== BASE_ORIGIN) return;
+    }
     var pwd = form.querySelector('input[type=password]');
     if (!pwd || !pwd.value) return;
     var userInput = null;
@@ -144,14 +231,14 @@
     handleCreds({ username: userInput.value, password: pwd.value });
   }, true);
 
-  // Hook fetch: intercept SPA login requests (e.g. /prod-api/login, /login, /sys/login) and proxy to GSL5 auth.
+  // Hook fetch: only same-origin login endpoints (e.g. /login, /prod-api/login).
   var origFetch = window.fetch;
   if (origFetch) {
     window.fetch = function (input, init) {
       try {
         var url = typeof input === 'string' ? input : (input && input.url) || '';
         var method = ((init && init.method) || (input && input.method) || 'GET').toUpperCase();
-        if (method === 'POST' && /login/i.test(url) && url.indexOf('/api/auth/') === -1) {
+        if (method === 'POST' && isLoginEndpoint(url)) {
           var body = init && init.body;
           var creds = extractCreds(body);
           if (creds) {
@@ -168,7 +255,7 @@
     };
   }
 
-  // Hook XMLHttpRequest for legacy (axios) login requests.
+  // Hook XMLHttpRequest for legacy (axios) same-origin login requests.
   var origOpen = XMLHttpRequest.prototype.open;
   var origSend = XMLHttpRequest.prototype.send;
   XMLHttpRequest.prototype.open = function (method, url) {
@@ -179,7 +266,7 @@
   XMLHttpRequest.prototype.send = function (body) {
     var self = this;
     try {
-      if (self.__gsl5Method === 'POST' && /login/i.test(self.__gsl5Url) && self.__gsl5Url.indexOf('/api/auth/') === -1) {
+      if (self.__gsl5Method === 'POST' && isLoginEndpoint(self.__gsl5Url)) {
         var creds = extractCreds(body);
         if (creds) {
           handleCreds(creds).then(function (res) {

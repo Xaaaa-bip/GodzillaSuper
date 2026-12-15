@@ -3,6 +3,8 @@ package core.web.session;
 import core.Db;
 import core.imp.Payload;
 import core.shell.ShellEntity;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -19,7 +21,7 @@ public final class ShellSession {
 
     public final String shellId;
     private final ReentrantLock initLock = new ReentrantLock();
-    private final Set<String> includedModules = Collections.newSetFromMap(new ConcurrentHashMap<String, Boolean>());
+    private final ConcurrentHashMap<String, String> includedModuleHashes = new ConcurrentHashMap<String, String>();
     private final ConcurrentHashMap<String, Object> pluginCache = new ConcurrentHashMap<String, Object>();
 
     private volatile ShellEntity entity;
@@ -75,7 +77,7 @@ public final class ShellSession {
                     this.entity = fresh;
                     this.initialized = true;
                     this.lastError = null;
-                    this.includedModules.clear();
+                    this.includedModuleHashes.clear();
                     this.pluginCache.clear();
                     this.basicsSnapshot = info;
                     touch();
@@ -100,7 +102,7 @@ public final class ShellSession {
             this.entity = fresh;
             this.initialized = true;
             this.lastError = null;
-            this.includedModules.clear();
+            this.includedModuleHashes.clear();
             this.pluginCache.clear();
             refreshBasicsSnapshot(fresh);
             touch();
@@ -112,24 +114,41 @@ public final class ShellSession {
 
     public synchronized boolean ensureIncluded(String clsName, byte[] bytes) {
         ShellEntity sh = ensureInitialized();
-        if (includedModules.contains(clsName)) {
+        if (clsName == null || bytes == null) return false;
+        String hash = sha256Hex(bytes);
+        String existing = includedModuleHashes.get(clsName);
+        if (hash.equals(existing)) {
             return true;
         }
         Payload p = sh.getPayloadModule();
         if (p == null) return false;
         boolean ok = p.include(clsName, bytes);
         if (ok) {
-            includedModules.add(clsName);
+            includedModuleHashes.put(clsName, hash);
         }
         return ok;
     }
 
+    private static String sha256Hex(byte[] data) {
+        try {
+            byte[] d = MessageDigest.getInstance("SHA-256").digest(data);
+            StringBuilder sb = new StringBuilder(d.length * 2);
+            for (byte b : d) {
+                sb.append(Character.forDigit((b >> 4) & 0xF, 16));
+                sb.append(Character.forDigit(b & 0xF, 16));
+            }
+            return sb.toString();
+        } catch (Exception e) {
+            throw new IllegalStateException("SHA-256 failure", e);
+        }
+    }
+
     public void markIncluded(String clsName) {
-        if (clsName != null) includedModules.add(clsName);
+        if (clsName != null) includedModuleHashes.put(clsName, "marked");
     }
 
     public void clearIncluded() {
-        includedModules.clear();
+        includedModuleHashes.clear();
     }
 
     @SuppressWarnings("unchecked")
@@ -179,7 +198,7 @@ public final class ShellSession {
         m.put("initialized", isInitialized());
         m.put("lastAccessAt", lastAccessAt);
         m.put("lastError", lastError);
-        m.put("includedCount", includedModules.size());
+        m.put("includedCount", includedModuleHashes.size());
         if (basicsSnapshot != null) {
             m.put("basics", basicsSnapshot);
         }
@@ -191,7 +210,7 @@ public final class ShellSession {
         try {
             ShellEntity sh = this.entity;
             this.initialized = false;
-            this.includedModules.clear();
+            this.includedModuleHashes.clear();
             this.pluginCache.clear();
             this.basicsSnapshot = null;
             if (sh != null && sh.getPayloadModule() != null) {

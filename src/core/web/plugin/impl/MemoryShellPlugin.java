@@ -135,6 +135,7 @@ public final class MemoryShellPlugin implements WebPlugin {
             if (pid.isEmpty() || profileName.isEmpty()) {
                 throw new IllegalArgumentException("pid and c2Profile are required for inject_agent");
             }
+            validateProfileName(profileName);
             String profileYaml = ApplicationContext.getC2Profile(profileName);
             if (profileYaml == null) throw new IllegalArgumentException("C2Profile not found: " + profileName);
             CryptionContext c2Ctx = C2ProfileLoader.loadC2Profile(profileYaml, "JavaDynamicPayload");
@@ -173,6 +174,7 @@ public final class MemoryShellPlugin implements WebPlugin {
 
         // inject_container
         String shellType = str(params, "shellType", "TOMCAT_FILTER_AES_BASE64");
+        validateShellType(shellType);
         String password = str(params, "password", "pass");
         String secretKey = str(params, "secretKey", "key");
         String keyHash = functions.md5(secretKey).substring(0, 16);
@@ -182,6 +184,7 @@ public final class MemoryShellPlugin implements WebPlugin {
         if (shellType.endsWith("_PROFILE")) {
             String profileName = str(params, "c2Profile", "");
             if (profileName.isEmpty()) throw new IllegalArgumentException("c2Profile is required for " + shellType);
+            validateProfileName(profileName);
             String profileYaml = ApplicationContext.getC2Profile(profileName);
             if (profileYaml == null) throw new IllegalArgumentException("C2Profile not found: " + profileName);
             try (InputStream in = MemoryShellPlugin.class.getResourceAsStream("/shells/plugins/java/assets/" + shellType + ".javax")) {
@@ -296,4 +299,17 @@ public final class MemoryShellPlugin implements WebPlugin {
         Object v = m == null ? null : m.get(k);
         return (v == null || String.valueOf(v).trim().isEmpty()) ? def : String.valueOf(v).trim();
     }
+
+    private static void validateProfileName(String name) {
+        if (name == null || !name.matches("^[A-Za-z0-9_-]{1,64}$")) {
+            throw new IllegalArgumentException("Invalid c2Profile name");
+        }
+    }
+
+    private static void validateShellType(String shellType) {
+        if (shellType == null || !shellType.matches("^[A-Za-z0-9_]{1,64}$")) {
+            throw new IllegalArgumentException("Invalid shellType");
+        }
+    }
+
 }

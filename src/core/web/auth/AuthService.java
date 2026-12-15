@@ -61,8 +61,10 @@ public final class AuthService {
     }
 
     private static final SecureRandom RNG = new SecureRandom();
-    private static final int PBKDF2_ITERS = 12000;
+    private static final int PBKDF2_ITERS = 600000;
     private static final String JWT_SECRET_SETTING_KEY = "web_jwt_secret";
+
+    private static final String DUMMY_HASH = hashPassword("gsl5-dummy-" + System.nanoTime());
 
     private final WebConfig config;
     private final byte[] jwtSecretBytes;
@@ -203,11 +205,36 @@ public final class AuthService {
         loginAttempts.clear();
     }
 
+    private AttemptWindow windowFor(String key) {
+        return loginAttempts.computeIfAbsent(key, k -> new AttemptWindow());
+    }
+
+    private static void clearWindow(AttemptWindow w) {
+        if (w == null) return;
+        synchronized (w) {
+            w.failures = 0;
+            w.lockedUntilMs = 0L;
+            w.windowStartMs = 0L;
+        }
+    }
+
+    private static long lockedRetrySeconds(AttemptWindow w, long now) {
+        if (w == null) return 0L;
+        synchronized (w) {
+            if (w.lockedUntilMs > now) {
+                return Math.max(1L, (w.lockedUntilMs - now + 999L) / 1000L);
+            }
+        }
+        return 0L;
+    }
+
     public AuthResult login(String username, String password, String clientIp) {
         String ip = clientIp == null ? "unknown" : clientIp;
+        String uname = username == null ? "" : username.trim();
         long now = System.currentTimeMillis();
         int maxFailures = getEffectiveMaxFailures();
         int lockSeconds = getEffectiveLockSeconds();
+        int acctMaxFailures = Math.max(maxFailures, Math.min(100, maxFailures * 3));
         if (loginAttempts.size() > 4096) {
             long winMs = Math.max(10, getEffectiveWindowSeconds()) * 1000L;
             loginAttempts.entrySet().removeIf(e -> {
@@ -218,46 +245,61 @@ public final class AuthService {
                 loginAttempts.clear();
             }
         }
-        AttemptWindow win = loginAttempts.computeIfAbsent(ip, k -> new AttemptWindow());
-        synchronized (win) {
-            if (win.lockedUntilMs > now) {
-                int retry = (int) Math.max(1L, (win.lockedUntilMs - now + 999L) / 1000L);
-                return new AuthResult(false, true, retry, 0, maxFailures, null, null, null,
-                        "失败重试次数已达上限，请 " + retry + " 秒后重试");
-            }
+        String ipKey = "ip:" + ip;
+        String acctKey = uname.isEmpty() ? null : ("acct:" + uname.toLowerCase(java.util.Locale.ROOT));
+        AttemptWindow ipWin = windowFor(ipKey);
+        AttemptWindow acctWin = acctKey == null ? null : windowFor(acctKey);
+
+        long retry = Math.max(lockedRetrySeconds(ipWin, now), lockedRetrySeconds(acctWin, now));
+        if (retry > 0) {
+            return new AuthResult(false, true, (int) retry, 0, maxFailures, null, null, null,
+                    "失败重试次数已达上限，请 " + retry + " 秒后重试");
         }
 
-        if (username == null || username.trim().isEmpty() || password == null || password.isEmpty()) {
-            return failLogin(win, now, maxFailures, lockSeconds, "请输入用户名和密码");
+        if (uname.isEmpty() || password == null || password.isEmpty()) {
+            return failLogin(ipWin, acctWin, now, maxFailures, acctMaxFailures, lockSeconds, "请输入用户名和密码");
         }
-        String u = username.trim();
-        Map<String, Object> row = loadUserRow(u);
+        Map<String, Object> row = loadUserRow(uname);
         if (row == null || !Boolean.TRUE.equals(row.get("enabled"))) {
-            return failLogin(win, now, maxFailures, lockSeconds, "账号或密码错误");
+            verifyPassword(password, DUMMY_HASH);
+            return failLogin(ipWin, acctWin, now, maxFailures, acctMaxFailures, lockSeconds, "账号或密码错误");
         }
         String storedHash = String.valueOf(row.get("passwordHash"));
         if (!verifyPassword(password, storedHash)) {
-            return failLogin(win, now, maxFailures, lockSeconds, "账号或密码错误");
+            return failLogin(ipWin, acctWin, now, maxFailures, acctMaxFailures, lockSeconds, "账号或密码错误");
         }
 
-        synchronized (win) {
-            win.failures = 0;
-            win.lockedUntilMs = 0L;
+        clearWindow(ipWin);
+        clearWindow(acctWin);
+        if (needsRehash(storedHash)) {
+            String newHash = hashPassword(password);
+            if (updatePasswordHash(uname, newHash)) {
+                storedHash = newHash;
+            }
         }
         String role = String.valueOf(row.get("role"));
-        String token = issueToken(u, role);
-        return new AuthResult(true, false, 0, maxFailures, maxFailures, token, u, role, null);
+        String token = issueToken(uname, role, storedHash);
+        return new AuthResult(true, false, 0, maxFailures, maxFailures, token, uname, role, null);
     }
 
-    private AuthResult failLogin(AttemptWindow win, long now, int maxFailures, int lockSeconds, String prefix) {
-        int rem = recordFailure(win, now, maxFailures, lockSeconds);
-        String msg = rem > 0
-                ? prefix + "（剩余重试次数: " + rem + "/" + maxFailures + "）"
-                : prefix + "（重试次数已耗尽，请 " + lockSeconds + " 秒后重试）";
-        return new AuthResult(false, false, rem == 0 ? lockSeconds : 0, rem, maxFailures, null, null, null, msg);
+    private AuthResult failLogin(AttemptWindow ipWin, AttemptWindow acctWin, long now,
+                                 int maxFailures, int acctMaxFailures, int lockSeconds, String prefix) {
+        int remIp = recordFailure(ipWin, now, maxFailures, lockSeconds);
+        int remAcct = acctWin == null ? Integer.MAX_VALUE : recordFailure(acctWin, now, acctMaxFailures, lockSeconds);
+        int rem = Math.min(remIp, remAcct);
+        String msg;
+        if (rem == 0) {
+            msg = prefix + "（重试次数已耗尽，请 " + lockSeconds + " 秒后重试）";
+        } else {
+            int shownMax = remIp <= remAcct ? maxFailures : acctMaxFailures;
+            msg = prefix + "（剩余重试次数: " + rem + "/" + shownMax + "）";
+        }
+        return new AuthResult(false, false, rem == 0 ? lockSeconds : 0, rem == 0 ? 0 : rem,
+                maxFailures, null, null, null, msg);
     }
 
     private int recordFailure(AttemptWindow win, long now, int maxFailures, int lockSeconds) {
+        if (win == null) return Integer.MAX_VALUE;
         synchronized (win) {
             long windowMs = Math.max(10, getEffectiveWindowSeconds()) * 1000L;
             if (now - win.windowStartMs > windowMs) {
@@ -272,6 +314,45 @@ public final class AuthService {
                 return 0;
             }
             return remaining;
+        }
+    }
+
+    private static boolean needsRehash(String stored) {
+        if (stored == null) return false;
+        String[] parts = stored.split("\\$");
+        if (parts.length != 4 || !"pbkdf2".equals(parts[0])) return false;
+        try {
+            return Integer.parseInt(parts[1]) < PBKDF2_ITERS;
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    private boolean updatePasswordHash(String username, String newHash) {
+        String now = functions.getCurrentTime();
+        try {
+            Boolean ok = Db.withWriteConnection(conn -> {
+                try (PreparedStatement ps = conn.prepareStatement("UPDATE web_users SET password_hash=?, update_time=? WHERE username=?")) {
+                    ps.setString(1, newHash);
+                    ps.setString(2, now);
+                    ps.setString(3, username);
+                    return ps.executeUpdate() > 0;
+                }
+            });
+            return Boolean.TRUE.equals(ok);
+        } catch (Exception e) {
+            Log.error(e);
+            return false;
+        }
+    }
+
+    private static String tokenVersionFor(String username, String passwordHash) {
+        try {
+            MessageDigest md = MessageDigest.getInstance("SHA-256");
+            byte[] d = md.digest((username + ":" + (passwordHash == null ? "" : passwordHash)).getBytes(StandardCharsets.UTF_8));
+            return base64Url(java.util.Arrays.copyOf(d, 12));
+        } catch (Exception e) {
+            throw new IllegalStateException("token version error", e);
         }
     }
 
@@ -293,6 +374,10 @@ public final class AuthService {
             String username = claims.get("sub").getAsString();
             Map<String, Object> user = loadUserRow(username);
             if (user == null || !Boolean.TRUE.equals(user.get("enabled"))) return null;
+            if (!claims.has("pv") || claims.get("pv").isJsonNull()) return null;
+            String expectedPv = tokenVersionFor(username, String.valueOf(user.get("passwordHash")));
+            if (!MessageDigest.isEqual(expectedPv.getBytes(StandardCharsets.UTF_8),
+                    claims.get("pv").getAsString().getBytes(StandardCharsets.UTF_8))) return null;
             return new AuthContext(username, String.valueOf(user.get("role")), clientIp);
         } catch (Exception ignored) {
             return null;
@@ -300,6 +385,12 @@ public final class AuthService {
     }
 
     public String issueToken(String username, String role) {
+        Map<String, Object> row = loadUserRow(username);
+        String hash = row != null ? String.valueOf(row.get("passwordHash")) : "";
+        return issueToken(username, role, hash);
+    }
+
+    public String issueToken(String username, String role, String passwordHash) {
         long nowSec = System.currentTimeMillis() / 1000L;
         long expSec = nowSec + Math.max(5, config.sessionTtlMinutes) * 60L;
 
@@ -310,6 +401,7 @@ public final class AuthService {
         Map<String, Object> payload = new LinkedHashMap<String, Object>();
         payload.put("sub", username);
         payload.put("role", role);
+        payload.put("pv", tokenVersionFor(username, passwordHash));
         payload.put("iat", nowSec);
         payload.put("exp", expSec);
 

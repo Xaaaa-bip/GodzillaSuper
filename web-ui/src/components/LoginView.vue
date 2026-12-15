@@ -6,11 +6,12 @@
   <CustomLogin v-else-if="customPage" :page="customPage" @logged-in="onLoggedIn" />
   <TopSecLogin v-else-if="style === 'topsec'" @logged-in="onLoggedIn" />
   <JeecgLogin v-else-if="style === 'jeecg'" @logged-in="onLoggedIn" />
-  <RuoYiLogin v-else @logged-in="onLoggedIn" />
+  <RuoYiLogin v-else-if="style === 'ruoyi'" @logged-in="onLoggedIn" />
+  <CustomLogin v-else :builtin="style" @logged-in="onLoggedIn" />
 </template>
 
 <script setup lang="ts">
-import { onMounted, ref } from 'vue';
+import { onMounted, onUnmounted, ref } from 'vue';
 import { apiRequest } from '../api/client';
 import type { UserInfo } from '../types';
 import CustomLogin from './login/CustomLogin.vue';
@@ -27,34 +28,52 @@ const emit = defineEmits<{
   (e: 'logged-in', user: UserInfo): void;
 }>();
 
-const style = ref<'ruoyi' | 'jeecg' | 'topsec'>('ruoyi');
+const BUILTIN_TITLES: Record<string, string> = {
+  qax: '奇安信',
+  dbapp: '明御APT攻击预警平台',
+  nsfocus: '绿盟NF防火墙',
+  finereport: '数据决策系统',
+  hoyoverse: '账号登录'
+};
+
+const style = ref<string>('ruoyi');
 const customPage = ref('');
 const loading = ref(true);
+let disposed = false;
 
 function onLoggedIn(user: UserInfo) {
+  disposed = true;
   emit('logged-in', user);
 }
 
 onMounted(async () => {
   try {
     const policy = await apiRequest<PolicyInfo>('/api/auth/policy');
+    if (disposed) return;
     const cp = String(policy.customPage || '').trim();
     if (cp) {
       customPage.value = cp;
-    } else if (policy.loginStyle === 'jeecg' || policy.loginStyle === 'topsec') {
-      style.value = policy.loginStyle;
+    } else if (policy.loginStyle && String(policy.loginStyle).trim()) {
+      style.value = String(policy.loginStyle).trim();
     }
   } catch {
     // fall back to default RuoYi style
   }
+  if (disposed) return;
   loading.value = false;
   document.title = customPage.value
     ? '系统登录'
-    : style.value === 'jeecg'
-      ? 'JeecgBoot 管理系统'
-      : style.value === 'topsec'
-        ? '天融信'
-        : 'RuoYi 后台管理系统';
+    : style.value === 'topsec'
+      ? '天融信'
+      : style.value === 'ruoyi'
+        ? 'RuoYi 后台管理系统'
+        : style.value === 'jeecg'
+          ? 'JeecgBoot 管理系统'
+          : (BUILTIN_TITLES[style.value] || '系统登录');
+});
+
+onUnmounted(() => {
+  disposed = true;
 });
 </script>
 

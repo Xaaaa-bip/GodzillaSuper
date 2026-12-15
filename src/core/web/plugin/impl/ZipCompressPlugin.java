@@ -65,7 +65,11 @@ public final class ZipCompressPlugin implements WebPlugin {
         ShellEntity sh = session.ensureInitialized();
         Payload pl = sh.getPayloadModule();
         Encoding enc = Encoding.getEncoding(sh);
-        String action = params.get("action") == null ? "compress" : String.valueOf(params.get("action"));
+        String action = params.get("action") == null ? "compress" : String.valueOf(params.get("action")).trim();
+        if (!("compress".equalsIgnoreCase(action) || "decompress".equalsIgnoreCase(action)
+                || "getTask".equalsIgnoreCase(action) || "stopTask".equalsIgnoreCase(action))) {
+            throw new IllegalArgumentException("Unsupported zip action: " + action);
+        }
         String targetFile = params.get("targetFile") == null ? "" : String.valueOf(params.get("targetFile")).trim();
         String targetDir = params.get("targetDir") == null ? "" : String.valueOf(params.get("targetDir")).trim();
         String wildcard = params.get("wildcard") == null ? "*" : String.valueOf(params.get("wildcard")).trim();

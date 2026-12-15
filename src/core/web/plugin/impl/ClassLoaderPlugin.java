@@ -58,6 +58,10 @@ public final class ClassLoaderPlugin implements WebPlugin {
         );
     }
 
+    private static final java.util.Set<String> RESERVED_CLASS_NAMES = new java.util.HashSet<String>(Arrays.asList(
+            "plugin.EvalCode", "plugin.JarLoader", "Run", "ExecuteAssembly.Run",
+            "VirtualPathProviderManage.Run", "RouteManage.Run"));
+
     @Override
     public Map<String, Object> execute(ShellSession session, Map<String, Object> params) throws Exception {
         ShellEntity sh = session.ensureInitialized();
@@ -91,6 +95,9 @@ public final class ClassLoaderPlugin implements WebPlugin {
 
         // run_class
         if (className.isEmpty()) throw new IllegalArgumentException("className is required");
+        if (RESERVED_CLASS_NAMES.contains(className)) {
+            throw new IllegalArgumentException("Reserved class name is not allowed: " + className);
+        }
         if (!b64.isEmpty()) {
             byte[] clsBytes = Base64.getDecoder().decode(b64);
             if (!session.ensureIncluded(className, clsBytes)) {

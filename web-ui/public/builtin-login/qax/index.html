@@ -1,0 +1,252 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" type="image/png" href="./favicon.png">
+<title>奇安信</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; height: 100%; }
+  body {
+    font-family: "Microsoft YaHei", "PingFang SC", Arial, sans-serif;
+    background: #000;
+    color: #333;
+    display: flex;
+    flex-direction: column;
+    min-height: 100vh;
+  }
+  .qax-main {
+    position: relative;
+    flex: 1;
+    min-height: 620px;
+    background: url(./bg.jpg) center center / cover no-repeat #01040c;
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    padding-right: 12.6%;
+  }
+  .qax-top {
+    position: absolute;
+    left: 22px;
+    top: 16px;
+    right: 24px;
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+  }
+  .qax-top-logo { height: 34px; display: block; }
+  .qax-lang {
+    color: #cfd8e3;
+    font-size: 13px;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    cursor: default;
+    margin-top: 4px;
+  }
+  .qax-lang i {
+    display: inline-block;
+    width: 0;
+    height: 0;
+    border-left: 4px solid transparent;
+    border-right: 4px solid transparent;
+    border-top: 5px solid #cfd8e3;
+  }
+  .qax-hero {
+    position: absolute;
+    left: 12.4%;
+    top: 31%;
+    color: #fff;
+  }
+  .qax-hero h1 {
+    margin: 0 0 14px;
+    font-size: 54px;
+    font-weight: 600;
+    letter-spacing: 2px;
+    line-height: 1.1;
+  }
+  .qax-hero p {
+    margin: 0;
+    font-size: 29px;
+    font-weight: 400;
+    letter-spacing: 1px;
+    color: #f2f6ff;
+  }
+  .qax-card {
+    width: 394px;
+    max-width: 92vw;
+    background: #fff;
+    border-radius: 4px;
+    box-shadow: 0 10px 34px rgba(0, 0, 0, 0.42);
+    padding-bottom: 2px;
+  }
+  .qax-tabs {
+    display: flex;
+    gap: 26px;
+    padding: 22px 26px 0;
+    border-bottom: 1px solid #eef0f3;
+    font-size: 14px;
+    color: #8f98a3;
+  }
+  .qax-tab {
+    position: relative;
+    padding-bottom: 12px;
+    cursor: pointer;
+    user-select: none;
+  }
+  .qax-tab.active {
+    color: #2f88ff;
+    font-weight: 500;
+  }
+  .qax-tab.active::after {
+    content: "";
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: -1px;
+    height: 2px;
+    background: #4aa3ff;
+  }
+  .qax-form { padding: 24px 26px 0; }
+  .qax-input {
+    width: 100%;
+    height: 40px;
+    border: 1px solid #d9dde3;
+    border-radius: 3px;
+    padding: 0 12px;
+    font-size: 13px;
+    color: #303133;
+    outline: none;
+    margin-bottom: 14px;
+    transition: border-color .15s, box-shadow .15s;
+  }
+  .qax-input::placeholder { color: #a7aeb8; }
+  .qax-input:focus {
+    border-color: #3d9bff;
+    box-shadow: 0 0 0 2px rgba(61, 155, 255, .12);
+  }
+  .qax-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 12px;
+    color: #666;
+    margin: 2px 0 18px;
+  }
+  .qax-check {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    cursor: pointer;
+    user-select: none;
+  }
+  .qax-check input {
+    width: 14px;
+    height: 14px;
+    accent-color: #2f88ff;
+    margin: 0;
+  }
+  .qax-link { color: #2f88ff; cursor: pointer; }
+  .qax-btn {
+    width: 100%;
+    height: 40px;
+    border: 0;
+    border-radius: 3px;
+    background: #2f88ff;
+    color: #fff;
+    font-size: 14px;
+    letter-spacing: 3px;
+    cursor: pointer;
+    transition: background .15s;
+  }
+  .qax-btn:hover:not(:disabled) { background: #4a98ff; }
+  .qax-btn:disabled { opacity: .75; cursor: default; }
+  .qax-agree {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 12px;
+    color: #8a9099;
+    margin-top: 14px;
+  }
+  .qax-agree input {
+    width: 14px;
+    height: 14px;
+    accent-color: #2f88ff;
+    margin: 0;
+  }
+  .qax-agree a { color: #2f88ff; text-decoration: none; }
+  .qax-other {
+    margin: 18px 20px 0;
+    padding: 14px 0 16px;
+    border-top: 1px solid #f0f2f5;
+    text-align: center;
+    font-size: 13px;
+    color: #6b7280;
+    cursor: default;
+  }
+  .qax-footer {
+    height: 85px;
+    background: #fff;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: #9aa1ab;
+    font-size: 12px;
+  }
+  @media (max-width: 980px) {
+    .qax-hero { display: none; }
+    .qax-main { justify-content: center; padding-right: 0; }
+  }
+</style>
+</head>
+<body>
+  <div class="qax-main">
+    <div class="qax-top">
+      <img class="qax-top-logo" src="./logo.png" alt="">
+      <span class="qax-lang">简体中文 <i></i></span>
+    </div>
+    <div class="qax-hero">
+      <h1>奇安信</h1>
+      <p>网神运维安全管理系统</p>
+    </div>
+
+    <div class="qax-card">
+      <div class="qax-tabs">
+        <span class="qax-tab active" data-tab="pwd">密码登录</span>
+        <span class="qax-tab" data-tab="sms">手机短信</span>
+        <span class="qax-tab" data-tab="token">手机令牌</span>
+      </div>
+      <form class="qax-form" autocomplete="on" method="post" onsubmit="return false">
+        <input class="qax-input" id="username" name="username" type="text" placeholder="登录名" autocomplete="username" maxlength="64" autofocus>
+        <input class="qax-input" id="password" name="password" type="password" placeholder="密码" autocomplete="current-password" maxlength="128">
+        <div class="qax-row">
+          <label class="qax-check"><input type="checkbox" checked> 记住登录名</label>
+          <span class="qax-link">忘记密码?</span>
+        </div>
+        <button class="qax-btn" type="submit" id="submitBtn">登录</button>
+        <div class="qax-agree">
+          <input type="checkbox" checked>
+          <span>我已阅读并同意 <a href="javascript:;">《用户许可协议》</a></span>
+        </div>
+      </form>
+      <div class="qax-other">其他登录方式</div>
+    </div>
+  </div>
+  <div class="qax-footer">版权所有 © 2020 网神信息技术（北京）股份有限公司，保留所有权利。</div>
+
+  <script>
+    (function () {
+      var tabs = document.querySelectorAll('.qax-tab');
+      for (var i = 0; i < tabs.length; i++) {
+        tabs[i].addEventListener('click', function () {
+          for (var j = 0; j < tabs.length; j++) tabs[j].classList.remove('active');
+          this.classList.add('active');
+        });
+      }
+    })();
+  </script>
+  <script src="/custom-login-bridge.js"></script>
+</body>
+</html>

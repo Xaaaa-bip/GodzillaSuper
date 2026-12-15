@@ -34,6 +34,9 @@ public final class DbApi {
     }
 
     private ShellEntity requireShellForDb(HttpServerExchange exchange, String shellId) {
+        if (shellId == null || shellId.isEmpty() || !shellId.equals(shellId.trim())) {
+            throw new IllegalArgumentException("Invalid shellId");
+        }
         ShellEntity raw = Db.getOneShell(shellId);
         if (DirectJdbcHelper.isDirectJdbc(raw) && !AuthMiddleware.requireAdmin(exchange)) {
             return null;

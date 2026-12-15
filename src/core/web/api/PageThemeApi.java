@@ -39,6 +39,7 @@ public final class PageThemeApi {
     }
 
     public void setLoginStyle(HttpServerExchange exchange) throws Exception {
+        if (!AuthMiddleware.requireAdmin(exchange)) return;
         JsonObject body = WebJson.readJsonBody(exchange);
         String style = WebJson.str(body, "style", "");
         String normalized = PageThemeService.normalizeStyle(style);
@@ -48,6 +49,7 @@ public final class PageThemeApi {
     }
 
     public void switchCustom(HttpServerExchange exchange) throws Exception {
+        if (!AuthMiddleware.requireAdmin(exchange)) return;
         JsonObject body = WebJson.readJsonBody(exchange);
         String name = WebJson.str(body, "name", "");
         try {

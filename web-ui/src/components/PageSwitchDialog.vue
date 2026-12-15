@@ -23,7 +23,7 @@
           <button
             type="button"
             class="sm primary"
-            :disabled="busy || isStyleActive(st.id)"
+            :disabled="busy || !isAdmin || isStyleActive(st.id)"
             @click="switchStyle(st.id)"
           >
             {{ isStyleActive(st.id) ? '使用中' : '切换为此登录页' }}
@@ -53,7 +53,7 @@
           {{ uploading ? '上传解压中...' : '上传并切换' }}
         </button>
       </div>
-      <div v-if="!isAdmin" class="ps-hint">仅管理员可上传 / 删除自定义登录页（当前账号只读）</div>
+      <div v-if="!isAdmin" class="ps-hint">仅管理员可切换 / 上传 / 删除登录页（当前账号只读）</div>
 
       <div class="ps-tips">
         <div>• ZIP 内 index.html 可位于根目录或唯一子目录；解压到运行目录 <code class="mono">web-pages/&lt;名称&gt;/</code>，通过 <code class="mono">/custom-page/&lt;名称&gt;/</code> 访问</div>
@@ -82,7 +82,7 @@
             <button
               type="button"
               class="sm"
-              :disabled="busy || pages.activeCustomPage === pg.name"
+              :disabled="busy || !isAdmin || pages.activeCustomPage === pg.name"
               @click="switchCustom(pg.name)"
             >
               {{ pages.activeCustomPage === pg.name ? '使用中' : '切换' }}
@@ -178,6 +178,10 @@ async function load() {
 
 async function switchStyle(style: string) {
   if (busy.value) return;
+  if (!props.isAdmin) {
+    err.value = '仅管理员可切换登录页';
+    return;
+  }
   busy.value = true;
   err.value = '';
   msg.value = '';
@@ -198,6 +202,10 @@ async function switchStyle(style: string) {
 
 async function switchCustom(name: string) {
   if (busy.value) return;
+  if (!props.isAdmin) {
+    err.value = '仅管理员可切换登录页';
+    return;
+  }
   busy.value = true;
   err.value = '';
   msg.value = '';
@@ -309,7 +317,7 @@ onMounted(load);
 
 .ps-grid {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
   gap: 12px;
 }
 @media (max-width: 900px) {

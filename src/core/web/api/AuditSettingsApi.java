@@ -55,6 +55,7 @@ public final class AuditSettingsApi {
     }
 
     public void getAuditLogs(HttpServerExchange exchange) throws Exception {
+        if (!AuthMiddleware.requireAdmin(exchange)) return;
         DbManagementService.OperationLogSnapshot snap = DbManagementService.queryOperationLogs();
         List<Map<String, Object>> records = new ArrayList<Map<String, Object>>();
         if (snap != null && snap.rows != null) {
@@ -92,8 +93,10 @@ public final class AuditSettingsApi {
 
     public void getSettings(HttpServerExchange exchange) {
         Map<String, String> all = Db.getAllSettings();
-        // Do not expose internal JWT HMAC secret over settings API
+        // Do not expose internal secrets / private keys over settings API
         all.remove("web_jwt_secret");
+        all.remove("HttpsPrivateKey");
+        all.remove("HttpsCert");
         String currentHeader = all.get("globallHttpHeader");
         if (currentHeader == null || currentHeader.trim().isEmpty()) {
             all.put("globallHttpHeader", ApplicationContext.getGloballHttpHeader());
@@ -110,7 +113,7 @@ public final class AuditSettingsApi {
         JsonObject body = WebJson.readJsonBody(exchange);
         int updated = 0;
         for (String key : body.keySet()) {
-            if ("web_jwt_secret".equals(key)) continue;
+            if ("web_jwt_secret".equals(key) || "HttpsPrivateKey".equals(key) || "HttpsCert".equals(key)) continue;
             if (!body.get(key).isJsonNull()) {
                 String val = body.get(key).getAsString();
                 if ("globallHttpHeader".equals(key)) {
@@ -252,8 +255,8 @@ public final class AuditSettingsApi {
         String password = WebJson.str(body, "password", "");
         String role = WebJson.str(body, "role", "operator");
         boolean enabled = WebJson.boolVal(body, "enabled", true);
-        if (username.isEmpty() || password.length() < 6) {
-            WebJson.sendError(exchange, 400, "INVALID_PARAM", "username required and password >= 6 chars");
+        if (username.isEmpty() || password.length() < 8) {
+            WebJson.sendError(exchange, 400, "INVALID_PARAM", "username required and password >= 8 chars");
             return;
         }
         boolean ok = authService.upsertUser(username, password, role, enabled);
@@ -274,14 +277,34 @@ public final class AuditSettingsApi {
         WebJson.sendOk(exchange, Collections.singletonMap("deleted", ok));
     }
 
+    private static boolean canAccessTask(HttpServerExchange exchange, AsyncTaskManager.AsyncTask t) {
+        AuthContext ctx = AuthContext.get(exchange);
+        if (ctx == null || t == null) return false;
+        if (ctx.isAdmin()) return true;
+        return t.owner != null && t.owner.equals(ctx.username);
+    }
+
     public void listTasks(HttpServerExchange exchange) {
-        WebJson.sendOk(exchange, taskManager.listRecent(50));
+        AuthContext ctx = AuthContext.get(exchange);
+        boolean admin = ctx != null && ctx.isAdmin();
+        List<Map<String, Object>> all = taskManager.listRecent(50);
+        if (admin) {
+            WebJson.sendOk(exchange, all);
+            return;
+        }
+        String me = ctx == null ? null : ctx.username;
+        List<Map<String, Object>> filtered = new ArrayList<Map<String, Object>>();
+        for (Map<String, Object> m : all) {
+            Object owner = m.get("owner");
+            if (me != null && me.equals(owner)) filtered.add(m);
+        }
+        WebJson.sendOk(exchange, filtered);
     }
 
     public void getTask(HttpServerExchange exchange) {
         String id = WebJson.pathParam(exchange, "id");
         AsyncTaskManager.AsyncTask t = taskManager.get(id);
-        if (t == null) {
+        if (t == null || !canAccessTask(exchange, t)) {
             WebJson.sendError(exchange, 404, "NOT_FOUND", "Task not found: " + id);
             return;
         }
@@ -290,6 +313,11 @@ public final class AuditSettingsApi {
 
     public void cancelTask(HttpServerExchange exchange) {
         String id = WebJson.pathParam(exchange, "id");
+        AsyncTaskManager.AsyncTask t = taskManager.get(id);
+        if (t == null || !canAccessTask(exchange, t)) {
+            WebJson.sendError(exchange, 404, "NOT_FOUND", "Task not found: " + id);
+            return;
+        }
         boolean ok = taskManager.cancel(id);
         WebJson.sendOk(exchange, Collections.singletonMap("cancelled", ok));
     }

@@ -108,8 +108,8 @@ public final class AuthApi {
         JsonObject body = WebJson.readJsonBody(exchange);
         String oldPassword = WebJson.str(body, "oldPassword", "");
         String newPassword = WebJson.str(body, "newPassword", "");
-        if (newPassword.length() < 6) {
-            WebJson.sendError(exchange, 400, "WEAK_PASSWORD", "New password must be at least 6 characters");
+        if (newPassword.length() < 8) {
+            WebJson.sendError(exchange, 400, "WEAK_PASSWORD", "New password must be at least 8 characters");
             return;
         }
         if (!authService.verifyUserPassword(ctx.username, oldPassword)) {

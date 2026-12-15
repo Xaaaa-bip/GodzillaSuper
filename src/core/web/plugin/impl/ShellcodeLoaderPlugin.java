@@ -72,6 +72,8 @@ public final class ShellcodeLoaderPlugin implements WebPlugin {
                 waitMs = Integer.parseInt(String.valueOf(params.get("readWait")));
             }
         } catch (Exception ignored) {}
+        if (waitMs < 1000) waitMs = 1000;
+        if (waitMs > 60000) waitMs = 60000;
 
         if (b64.isEmpty()) throw new IllegalArgumentException("binaryBase64 is required");
         byte[] rawBytes = Base64.getDecoder().decode(b64);

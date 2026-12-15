@@ -1,0 +1,176 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" type="image/png" href="./favicon.png">
+<title>数据决策系统</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; height: 100%; }
+  body {
+    font-family: "Microsoft YaHei", "PingFang SC", "Helvetica Neue", Arial, sans-serif;
+    background-color: #f5f7fb;
+    min-height: 100vh;
+    color: #333;
+    overflow-x: hidden;
+  }
+  .fr-bg {
+    position: fixed;
+    inset: 0;
+    background:
+      radial-gradient(circle at 88% 12%, rgba(226, 233, 244, 0.9) 0%, rgba(245, 247, 251, 0) 34%),
+      radial-gradient(circle at 8% 86%, rgba(226, 233, 244, 0.9) 0%, rgba(245, 247, 251, 0) 32%),
+      linear-gradient(180deg, #f7f9fc 0%, #f3f6fa 100%);
+  }
+  .fr-bg::before,
+  .fr-bg::after {
+    content: "";
+    position: absolute;
+    width: 420px;
+    height: 420px;
+    opacity: 0.55;
+    background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='420' height='420'><g fill='none' stroke='%23dfe6ef' stroke-width='1'><polygon points='30,180 180,20 330,150 240,330 80,360'/><polyline points='30,180 140,240 240,330'/><polyline points='180,20 140,240 330,150'/><polyline points='80,360 140,240'/></g></svg>");
+    background-repeat: no-repeat;
+    background-size: contain;
+  }
+  .fr-bg::before { right: 0; top: 0; }
+  .fr-bg::after { left: 0; bottom: 0; transform: rotate(180deg); }
+  .fr-stage {
+    position: relative;
+    z-index: 1;
+    min-height: 100vh;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 24px 24px 64px;
+  }
+  .fr-card {
+    width: 718px;
+    max-width: 100%;
+    min-height: 380px;
+    background: #fff;
+    box-shadow: 0 12px 34px rgba(31, 45, 70, 0.10);
+    display: flex;
+    overflow: hidden;
+  }
+  .fr-left {
+    width: 445px;
+    flex: 0 0 445px;
+    min-height: 380px;
+    background: url(./left.png) center center / cover no-repeat #2f6fe4;
+  }
+  .fr-right {
+    flex: 1;
+    padding: 30px 26px 22px;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    background: #fff;
+  }
+  .fr-field {
+    display: flex;
+    align-items: center;
+    border-bottom: 1px solid #e4e8ee;
+    padding: 0 2px 4px;
+    margin-bottom: 26px;
+  }
+  .fr-field svg {
+    width: 16px;
+    height: 16px;
+    color: #3b82f6;
+    margin-right: 10px;
+    flex: 0 0 auto;
+  }
+  .fr-input {
+    flex: 1;
+    border: 0;
+    outline: 0;
+    background: transparent;
+    font-size: 14px;
+    color: #303133;
+    height: 34px;
+    padding: 0;
+  }
+  .fr-input::placeholder { color: #9ca3af; }
+  .fr-field:focus-within { border-bottom-color: #3b82f6; }
+  .fr-row {
+    display: flex;
+    align-items: center;
+    font-size: 13px;
+    color: #4b5563;
+    margin: 2px 0 6px;
+  }
+  .fr-check {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    cursor: pointer;
+    user-select: none;
+  }
+  .fr-check input {
+    width: 14px;
+    height: 14px;
+    margin: 0;
+    accent-color: #3b82f6;
+  }
+  .fr-btn {
+    width: 190px;
+    height: 42px;
+    align-self: center;
+    margin-top: 38px;
+    border: 0;
+    border-radius: 21px;
+    background: #4a8cf7;
+    color: #fff;
+    font-size: 14px;
+    letter-spacing: 3px;
+    cursor: pointer;
+    transition: background .15s;
+  }
+  .fr-btn:hover:not(:disabled) { background: #5f9bfa; }
+  .fr-btn:disabled { opacity: .75; cursor: default; }
+  .fr-footer {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 22px;
+    text-align: center;
+    font-size: 12px;
+    color: #9aa3af;
+    z-index: 1;
+  }
+  @media (max-width: 760px) {
+    .fr-card { flex-direction: column; width: 420px; }
+    .fr-left { width: 100%; flex: 0 0 200px; min-height: 200px; }
+  }
+</style>
+</head>
+<body>
+  <div class="fr-bg"></div>
+  <div class="fr-stage">
+    <div class="fr-card">
+      <div class="fr-left"></div>
+      <div class="fr-right">
+        <form autocomplete="on" method="post" onsubmit="return false">
+          <div class="fr-field">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="8" r="3.8"/><path d="M4.5 20c0-3.4 3.4-5.6 7.5-5.6s7.5 2.2 7.5 5.6" stroke-linecap="round"/></svg>
+            <input class="fr-input" id="username" name="username" type="text" placeholder="用户名" autocomplete="username" maxlength="64" autofocus>
+          </div>
+          <div class="fr-field">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="5" y="10.2" width="14" height="9.3" rx="1.7"/><path d="M8.4 10.2V7.6a3.6 3.6 0 0 1 7.2 0v2.6" stroke-linecap="round"/></svg>
+            <input class="fr-input" id="password" name="password" type="password" placeholder="密码" autocomplete="current-password" maxlength="128">
+          </div>
+          <div class="fr-row">
+            <label class="fr-check"><input type="checkbox"> 保持登录状态</label>
+          </div>
+          <button class="fr-btn" type="submit" id="submitBtn">登录</button>
+        </form>
+      </div>
+    </div>
+  </div>
+  <div class="fr-footer">Powered by 帆软</div>
+
+  <script src="/custom-login-bridge.js"></script>
+</body>
+</html>

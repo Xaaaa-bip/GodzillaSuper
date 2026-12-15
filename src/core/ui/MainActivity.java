@@ -1220,7 +1220,7 @@ public class MainActivity extends JFrame {
     private static void checkForUpdate(boolean silentUpToDate) {
         UiAsync.submit(() -> {
             try {
-                java.net.URL url = new java.net.URL("https://api.github.com/repos/Xaaaa-bip/GodzillaSuper/releases/latest");
+                java.net.URL url = new java.net.URL("https://api.github.com/repos/kali789123/GodzillaSuper/releases/latest");
                 java.net.HttpURLConnection conn = (java.net.HttpURLConnection) url.openConnection();
                 conn.setRequestMethod("GET");
                 conn.setRequestProperty("Accept", "application/vnd.github+json");
@@ -1258,7 +1258,7 @@ public class MainActivity extends JFrame {
                 } else {
                     String htmlUrl = extractJsonString(json, "html_url");
                     final String urlStr = (htmlUrl != null && !htmlUrl.isEmpty()) ? htmlUrl
-                            : "https://github.com/Xaaaa-bip/GodzillaSuper/releases/tag/" + latestTag;
+                            : "https://github.com/kali789123/GodzillaSuper/releases/tag/" + latestTag;
                     SwingUtilities.invokeLater(() -> {
                         int choice = GOptionPane.showConfirmDialog(getFrame(),
                             "\u53d1\u73b0\u65b0\u7248\u672c " + latest + "\uff01\n\u5f53\u524d\u7248\u672c: " + currentTag + "\n\n\u662f\u5426\u6253\u5f00\u4e0b\u8f7d\u9875\u9762\uff1f",

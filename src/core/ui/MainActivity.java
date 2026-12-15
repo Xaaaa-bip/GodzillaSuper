@@ -395,6 +395,20 @@ public class MainActivity extends JFrame {
                 SwingUtilities.invokeLater(() -> MainActivity.this.dataSourceMenuItemClick(null));
             }
         });
+        JMenu feedbackMenu = new JMenu("\u53cd\u9988");
+        JMenuItem feedbackMenuItem = new JMenuItem("\u63d0\u4ea4\u53cd\u9988");
+        feedbackMenuItem.setActionCommand("feedback");
+        feedbackMenu.add(feedbackMenuItem);
+        bindAutoHidePopup(feedbackMenuItem);
+        feedbackMenu.addMouseListener(new java.awt.event.MouseAdapter() {
+            public void mousePressed(java.awt.event.MouseEvent e) {
+                if (!SwingUtilities.isLeftMouseButton(e)) {
+                    return;
+                }
+                MenuSelectionManager.defaultManager().clearSelectedPath();
+                SwingUtilities.invokeLater(() -> MainActivity.this.feedbackMenuItemClick(null));
+            }
+        });
         SvgIcons.apply(this.targetMenu, "target");
         SvgIcons.apply(addShellMenuItem, "add");
         SvgIcons.apply(addDatabaseShellMenuItem, "database");
@@ -415,6 +429,8 @@ public class MainActivity extends JFrame {
         SvgIcons.apply(checkUpdateMenuItem, "update");
         SvgIcons.apply(dataSourceMenu, "database");
         SvgIcons.apply(dataSourceMenuItem, "open");
+        SvgIcons.apply(feedbackMenu, "note");
+        SvgIcons.apply(feedbackMenuItem, "note");
         SvgIcons.apply(pluginMenu, "plugin");
         menuBar.add(this.targetMenu);
         menuBar.add(this.attackMenu);
@@ -424,6 +440,7 @@ public class MainActivity extends JFrame {
         menuBar.add(dataSourceMenu);
         menuBar.add(this.aboutMenu);
         menuBarAboutMenu = this.aboutMenu;
+        menuBar.add(feedbackMenu);
         menuBar.add(this.targetIndicatorLabel);
         menuBar.add(Box.createHorizontalGlue());
         flushPendingMenusForMenuBar();
@@ -1173,6 +1190,31 @@ public class MainActivity extends JFrame {
         private void checkUpdateMenuItemClick(ActionEvent e) {
         this.hideShellViewPopupMenu();
         checkForUpdate(false);
+    }
+
+    private void feedbackMenuItemClick(ActionEvent e) {
+        this.hideShellViewPopupMenu();
+        final String feedbackUrl = "https://wj.qq.com/s2/29012000/zhl1/";
+        OperationAuditLog.ui("\u4e3b\u754c\u9762", "\u53cd\u9988", feedbackUrl);
+        try {
+            if (java.awt.Desktop.isDesktopSupported()
+                    && java.awt.Desktop.getDesktop().isSupported(java.awt.Desktop.Action.BROWSE)) {
+                java.awt.Desktop.getDesktop().browse(new java.net.URI(feedbackUrl));
+                return;
+            }
+        } catch (Exception ex) {
+            Log.error(ex);
+        }
+        try {
+            Toolkit.getDefaultToolkit().getSystemClipboard().setContents(new StringSelection(feedbackUrl), (ClipboardOwner) null);
+        } catch (Throwable ignored) {
+        }
+        GOptionPane.showMessageDialog(
+                UiAsync.resolveParentWindow(this),
+                "\u8bf7\u5728\u6d4f\u89c8\u5668\u4e2d\u6253\u5f00\u53cd\u9988\u94fe\u63a5\uff08\u5df2\u590d\u5236\u5230\u526a\u8d34\u677f\uff09\uff1a\n" + feedbackUrl,
+                "\u53cd\u9988",
+                1
+        );
     }
 
     private static void checkForUpdate(boolean silentUpToDate) {

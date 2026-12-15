@@ -38,6 +38,8 @@ public class StartProcessor {
                         break;
                     }
                 }
+            } else if (ApplicationContext.isHeadlessMode()) {
+                return bytes;
             } else {
                 selected = ChooseProcessor.chooseProcessor((Class[]) classes.toArray(new Class[0]));
             }

@@ -108,12 +108,16 @@ public class Encoding {
         if (this.remoteCharset != null && this.remoteCharset.trim().length() > 0) {
             return autoDecoding(bytes);
         }
-        try {
-            return new String(bytes, this.charsetString);
-        } catch (UnsupportedEncodingException e) {
-            util.Log.error(e);
-            return new String(bytes);
+        String strict = strictDecode(this.charsetString, bytes);
+        if (strict != null) {
+            if (!"UTF-8".equalsIgnoreCase(this.charsetString)
+                    || !containsNonAscii(strict)
+                    || containsCjk(strict)
+                    || looksLatinish(strict)) {
+                return strict;
+            }
         }
+        return autoDecoding(bytes);
     }
 
     // Auto: BOM markers win first, then strict UTF-8. GBK bytes can occasionally

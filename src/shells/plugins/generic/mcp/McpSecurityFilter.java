@@ -5,9 +5,6 @@ import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
-import java.net.Inet4Address;
-import java.net.InetAddress;
-import java.net.NetworkInterface;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -112,16 +109,12 @@ public final class McpSecurityFilter {
     }
 
     /**
-     * Validate Host header (anti-DNS Rebinding) and Origin header (anti-CSRF).
+     * Validate Origin header (anti-CSRF). Host 头不做白名单限制（公网 EIP / 域名直连放行）。
      */
     public CheckResult validateHostAndOrigin(HttpExchange ex) {
         String hostHeader = ex.getRequestHeaders().getFirst("Host");
         if (hostHeader == null || hostHeader.trim().isEmpty()) {
             return CheckResult.deny(403, "HOST_REQUIRED", "Missing Host header");
-        }
-        String hostOnly = extractHostWithoutPort(hostHeader);
-        if (hostOnly == null || !isHostAllowed(hostOnly, hostHeader.trim().toLowerCase(Locale.ROOT))) {
-            return CheckResult.deny(403, "HOST_NOT_ALLOWED", "Host header not in allowlist: " + hostHeader);
         }
 
         String originHeader = ex.getRequestHeaders().getFirst("Origin");
@@ -306,6 +299,10 @@ public final class McpSecurityFilter {
         return canonical;
     }
 
+    public static boolean isReadOnlyTool(String toolName) {
+        return toolName != null && READ_ONLY_TOOLS.contains(toolName);
+    }
+
     public static boolean isUntrustedOutputTool(String toolName) {
         if (toolName == null) return true;
         if (UNTRUSTED_OUTPUT_TOOLS.contains(toolName)) return true;
@@ -326,24 +323,6 @@ public final class McpSecurityFilter {
             ex.getResponseHeaders().set("Access-Control-Expose-Headers",
                     "Mcp-Session-Id, MCP-Protocol-Version, X-Request-Id");
         }
-    }
-
-    private boolean isHostAllowed(String hostOnly, String fullHostLower) {
-        String h = hostOnly.toLowerCase(Locale.ROOT);
-        if ("localhost".equals(h) || "127.0.0.1".equals(h) || "::1".equals(h) || "[::1]".equals(h)) {
-            return true;
-        }
-        String bind = config.getBindHost();
-        if (bind != null && !bind.isEmpty() && !"0.0.0.0".equals(bind) && !"::".equals(bind)) {
-            if (h.equals(bind.toLowerCase(Locale.ROOT))) return true;
-        } else {
-            // Wildcard bind: allow direct local NIC IPv4 literals only, never arbitrary DNS names
-            if (isLocalNicIpv4(h)) return true;
-        }
-        for (String allowed : config.getAllowedHosts()) {
-            if (allowed.equals(h) || allowed.equals(fullHostLower)) return true;
-        }
-        return false;
     }
 
     private boolean isOriginAllowed(String origin) {
@@ -369,41 +348,6 @@ public final class McpSecurityFilter {
         } catch (Exception e) {
             return false;
         }
-    }
-
-    private static String extractHostWithoutPort(String hostHeader) {
-        String h = hostHeader.trim();
-        if (h.isEmpty() || h.contains("/") || h.contains("@") || h.contains(" ")) return null;
-        if (h.startsWith("[")) {
-            int rb = h.indexOf(']');
-            if (rb <= 1) return null;
-            return h.substring(1, rb);
-        }
-        int firstColon = h.indexOf(':');
-        int lastColon = h.lastIndexOf(':');
-        if (firstColon > 0 && firstColon == lastColon) {
-            return h.substring(0, firstColon);
-        }
-        return h;
-    }
-
-    private static boolean isLocalNicIpv4(String candidateIp) {
-        if (candidateIp == null || !candidateIp.matches("^\\d{1,3}(\\.\\d{1,3}){3}$")) return false;
-        try {
-            Enumeration<NetworkInterface> nics = NetworkInterface.getNetworkInterfaces();
-            while (nics != null && nics.hasMoreElements()) {
-                NetworkInterface ni = nics.nextElement();
-                Enumeration<InetAddress> addrs = ni.getInetAddresses();
-                while (addrs.hasMoreElements()) {
-                    InetAddress addr = addrs.nextElement();
-                    if (addr instanceof Inet4Address && candidateIp.equals(addr.getHostAddress())) {
-                        return true;
-                    }
-                }
-            }
-        } catch (Exception ignored) {
-        }
-        return false;
     }
 
     private static Path resolveDirCanonical(Path dir) {

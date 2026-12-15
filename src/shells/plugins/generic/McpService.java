@@ -96,6 +96,14 @@ public class McpService implements Plugin, McpServerBootstrap.RouteDelegate {
     private static volatile String authToken = "";
     /** Last DatabaseManage connection name used by MCP for this shell. */
     private static final java.util.concurrent.ConcurrentHashMap<String, String> dbActiveConfig = new java.util.concurrent.ConcurrentHashMap<>();
+    private static final String KEY_WEB_CONFIG = "mcp.web.config";
+    private static final String KEY_DISABLED_TOOLS = "mcp.disabled.tools";
+    private static final java.util.Set<String> disabledTools =
+            java.util.Collections.newSetFromMap(new java.util.concurrent.ConcurrentHashMap<String, Boolean>());
+    private static volatile boolean disabledToolsLoaded = false;
+    private static volatile boolean webConfigLoaded = false;
+    private static volatile boolean webAutoStart = false;
+    private static volatile java.util.List<java.util.Map<String, Object>> cachedAllToolsTemplate = null;
 
 
     private JPanel panel;
@@ -285,13 +293,19 @@ public class McpService implements Plugin, McpServerBootstrap.RouteDelegate {
     private void writeClaudeConfig() { writeAllClientConfigs(); }
 
     private String doWriteClaudeConfigs(boolean logIt) {
-        String host = preferredAccessHost();
-        String json = buildMcpJson(host);
+        return doWriteClaudeConfigs(logIt, null, "http");
+    }
+
+    private String doWriteClaudeConfigs(boolean logIt, String hostOverride, String transport) {
+        String host = (hostOverride != null && !hostOverride.trim().isEmpty())
+                ? hostOverride.trim() : preferredAccessHost();
+        String tr = "sse".equalsIgnoreCase(transport) ? "sse" : "http";
+        String json = buildMcpJson(host, tr);
         StringBuilder msg = new StringBuilder();
         msg.append("bind: ").append(bindHost).append(":").append(port).append("\n");
         msg.append("access URLs:\n");
         for (String u : listAccessUrls()) msg.append("  ").append(u).append("\n");
-        msg.append("config host: ").append(host).append("\n");
+        msg.append("config host: ").append(host).append(" (transport=").append(tr).append(")\n");
         ensureAuthToken();
         if (authToken != null && !authToken.isEmpty()) {
             msg.append("auth: Bearer ").append(maskToken(authToken)).append(" (headers written)\n");
@@ -375,7 +389,7 @@ public class McpService implements Plugin, McpServerBootstrap.RouteDelegate {
         // 5) Claude Code 2.x: ~/.claude.json (per-project mcpServers)
         String ccjsonPath = claudeDir + File.separator + ".claude.json";
         try {
-            String ccResult = writeClaudeCode2xConfig(ccjsonPath);
+            String ccResult = writeClaudeCode2xConfig(ccjsonPath, host, tr);
             msg.append(ccResult);
         } catch (Exception ex) {
             msg.append("[FAIL] .claude.json: ").append(ex.getMessage()).append("\n");
@@ -384,7 +398,14 @@ public class McpService implements Plugin, McpServerBootstrap.RouteDelegate {
     }
 
     private String doWriteCodexConfig(boolean logIt) {
-        String host = preferredAccessHost();
+        return doWriteCodexConfig(logIt, null, "http");
+    }
+
+    private String doWriteCodexConfig(boolean logIt, String hostOverride, String transport) {
+        String host = (hostOverride != null && !hostOverride.trim().isEmpty())
+                ? hostOverride.trim() : preferredAccessHost();
+        String tr = "sse".equalsIgnoreCase(transport) ? "sse" : "http";
+        String endpointPath = "sse".equals(tr) ? "/sse" : "/mcp";
         StringBuilder msg = new StringBuilder();
         String home = System.getProperty("user.home");
         String codexDir = home + File.separator + ".codex";
@@ -396,10 +417,10 @@ public class McpService implements Plugin, McpServerBootstrap.RouteDelegate {
             if (cf.exists()) {
                 existing = new String(Files.readAllBytes(cf.toPath()), StandardCharsets.UTF_8);
             }
-            String updated = upsertCodexMcpServer(existing, host, port);
+            String updated = upsertCodexMcpServer(existing, host, port, tr);
             Files.write(Paths.get(codexPath), updated.getBytes(StandardCharsets.UTF_8));
             msg.append("[OK] Codex config.toml: ").append(codexPath).append("\n");
-            msg.append("     [mcp_servers.gsl5] url=http://").append(host).append(":").append(port).append("/sse\n");
+            msg.append("     [mcp_servers.gsl5] url=http://").append(host).append(":").append(port).append(endpointPath).append("\n");
             if (authToken != null && !authToken.isEmpty()) {
                 msg.append("     http_headers.Authorization=Bearer ").append(maskToken(authToken)).append("\n");
             }
@@ -485,8 +506,15 @@ public class McpService implements Plugin, McpServerBootstrap.RouteDelegate {
      * Write gsl5 server into ~/.claude.json for Claude Code 2.x (per-project config).
      */
     private static String writeClaudeCode2xConfig(String path) {
+        return writeClaudeCode2xConfig(path, null, "http");
+    }
+
+    private static String writeClaudeCode2xConfig(String path, String hostOverride, String transport) {
         String cwd = System.getProperty("user.dir");
-        String gsl5Server = "\"gsl5\": " + buildMcpJson(preferredAccessHost()) + "";
+        String host = (hostOverride != null && !hostOverride.trim().isEmpty())
+                ? hostOverride.trim() : preferredAccessHost();
+        String tr = "sse".equalsIgnoreCase(transport) ? "sse" : "http";
+        String gsl5Server = "\"gsl5\": " + buildMcpJson(host, tr) + "";
         // Extract just the gsl5 server object: { "type": "sse", ... }
         int blockStart = gsl5Server.indexOf('{');
         if (blockStart < 0) return "[FAIL] .claude.json: bad server block\n";
@@ -663,11 +691,16 @@ public class McpService implements Plugin, McpServerBootstrap.RouteDelegate {
      * Upsert [mcp_servers.gsl5] (+ optional http_headers) in Codex config.toml.
      */
     private static String upsertCodexMcpServer(String existing, String host, int p) {
+        return upsertCodexMcpServer(existing, host, p, "http");
+    }
+
+    private static String upsertCodexMcpServer(String existing, String host, int p, String transport) {
         if (existing == null) existing = "";
         ensureAuthToken();
+        String endpointPath = "sse".equalsIgnoreCase(transport) ? "/sse" : "/mcp";
         StringBuilder block = new StringBuilder();
         block.append("[mcp_servers.gsl5]\n");
-        block.append("url = \"http://").append(host).append(":").append(p).append("/mcp\"\n");
+        block.append("url = \"http://").append(host).append(":").append(p).append(endpointPath).append("\"\n");
         if (authToken != null && !authToken.isEmpty()) {
             block.append("\n[mcp_servers.gsl5.http_headers]\n");
             block.append("Authorization = \"Bearer ").append(authToken).append("\"\n");
@@ -706,6 +739,17 @@ public class McpService implements Plugin, McpServerBootstrap.RouteDelegate {
         return before + after;
     }
 
+    private static synchronized void initRuntimeSubsystems(McpConfig effective) {
+        activeConfig = effective;
+        securityFilter = new McpSecurityFilter(effective);
+        observability = new McpObservability(effective);
+        sessionManager = new McpSessionManager(effective);
+        shellCache = new McpShellCache(effective);
+        outputPager = new McpOutputPager(effective);
+        taskManager = new McpTaskManager(effective, sessionManager);
+        toolDispatcher = new McpToolDispatcher(effective, securityFilter, taskManager, shellCache, outputPager);
+    }
+
     /**
      * Unified server bootstrap entry point used by BOTH GUI mode, Headless mode, and tests.
      */
@@ -718,32 +762,42 @@ public class McpService implements Plugin, McpServerBootstrap.RouteDelegate {
             throw new IllegalStateException("MCP server requires a non-empty Bearer token (set GSL5_MCP_TOKEN or profile/mcp.token)");
         }
         McpConfig effective = cfg != null ? cfg : McpConfig.loadDefaults(DEFAULT_PORT, DEFAULT_BIND);
-        activeConfig = effective;
-        securityFilter = new McpSecurityFilter(effective);
-        observability = new McpObservability(effective);
-        sessionManager = new McpSessionManager(effective);
-        shellCache = new McpShellCache(effective);
-        outputPager = new McpOutputPager(effective);
-        taskManager = new McpTaskManager(effective, sessionManager);
-        toolDispatcher = new McpToolDispatcher(effective, securityFilter, taskManager, shellCache, outputPager);
+        initRuntimeSubsystems(effective);
         bootstrap = new McpServerBootstrap(
                 effective, securityFilter, observability, sessionManager, taskManager, shellCache, outputPager);
 
         McpService delegate = service != null ? service : new McpService(true);
-        bootstrap.start(delegate);
+        try {
+            bootstrap.start(delegate);
+        } catch (IOException ioe) {
+            stopServer(true);
+            throw ioe;
+        } catch (RuntimeException re) {
+            stopServer(true);
+            throw re;
+        }
         running = true;
         bindHost = effective.getBindHost();
         port = bootstrap.getBoundPort();
         return bootstrap;
     }
 
-    /** Unified server stop entry point. */
+    /** Unified server stop entry point (recreates idle tool dispatcher so Web direct calls keep working). */
     public static synchronized void stopServer() {
-        if (bootstrap != null) {
-            try { bootstrap.stop(); } catch (Throwable ignored) {}
-            bootstrap = null;
-        }
+        stopServer(true);
+    }
+
+    /** Stop MCP server; pass keepIdleReady=false only during process shutdown. */
+    public static synchronized void stopServer(boolean keepIdleReady) {
+        McpServerBootstrap oldBootstrap = bootstrap;
+        bootstrap = null;
         running = false;
+        if (keepIdleReady) {
+            initRuntimeSubsystems(activeConfig != null ? activeConfig : McpConfig.loadDefaults(DEFAULT_PORT, DEFAULT_BIND));
+        }
+        if (oldBootstrap != null) {
+            try { oldBootstrap.stop(); } catch (Throwable ignored) {}
+        }
     }
 
     public static McpServerBootstrap getBootstrap() { return bootstrap; }
@@ -754,6 +808,476 @@ public class McpService implements Plugin, McpServerBootstrap.RouteDelegate {
     public static McpOutputPager getOutputPager() { return outputPager; }
     public static String getCurrentAuthToken() { ensureAuthToken(); return authToken; }
     public static void overrideAuthTokenForTest(String token) { authToken = token == null ? "" : token.trim(); }
+
+    public static void invalidateShellCache(String shellId) {
+        if (shellId == null || shellId.trim().isEmpty()) return;
+        try { shellCache.invalidate(shellId.trim()); } catch (Throwable ignored) {}
+    }
+
+    public static synchronized void resetCachedStateForDbSwitch() {
+        try { shellCache.clearAll(); } catch (Throwable ignored) {}
+        disabledTools.clear();
+        disabledToolsLoaded = false;
+        webConfigLoaded = false;
+        cachedAllToolsTemplate = null;
+        try { toolDispatcher.invalidateSchemaCache(); } catch (Throwable ignored) {}
+    }
+
+    private static synchronized void ensureDisabledToolsLoaded() {
+        if (disabledToolsLoaded) return;
+        disabledToolsLoaded = true;
+        try {
+            String raw = core.Db.getSetingValue(KEY_DISABLED_TOOLS);
+            if (raw != null && !raw.trim().isEmpty()) {
+                Object parsed = McpJsonUtil.parseJson(raw);
+                if (parsed instanceof java.util.List) {
+                    for (Object item : (java.util.List<?>) parsed) {
+                        if (item != null && !String.valueOf(item).trim().isEmpty()) {
+                            disabledTools.add(String.valueOf(item).trim());
+                        }
+                    }
+                }
+            }
+        } catch (Throwable ignored) {}
+    }
+
+    public static boolean isToolEnabled(String name) {
+        if (name == null || name.trim().isEmpty()) return false;
+        ensureDisabledToolsLoaded();
+        return !disabledTools.contains(name.trim());
+    }
+
+    public static synchronized void setToolsEnabled(java.util.Map<String, Boolean> updates) {
+        ensureDisabledToolsLoaded();
+        if (updates != null) {
+            for (java.util.Map.Entry<String, Boolean> e : updates.entrySet()) {
+                if (e.getKey() == null || e.getKey().trim().isEmpty()) continue;
+                String toolName = e.getKey().trim();
+                boolean en = Boolean.TRUE.equals(e.getValue());
+                if (en) disabledTools.remove(toolName);
+                else disabledTools.add(toolName);
+            }
+        }
+        try {
+            java.util.List<String> sorted = new java.util.ArrayList<String>(disabledTools);
+            java.util.Collections.sort(sorted);
+            core.Db.updateSetingKV(KEY_DISABLED_TOOLS, McpJsonUtil.toJson(sorted));
+        } catch (Throwable ignored) {}
+        if (toolDispatcher != null) {
+            toolDispatcher.invalidateSchemaCache();
+        }
+    }
+
+    @SuppressWarnings("unchecked")
+    private static synchronized void ensureWebConfigLoaded() {
+        if (webConfigLoaded) return;
+        webConfigLoaded = true;
+        try {
+            String raw = core.Db.getSetingValue(KEY_WEB_CONFIG);
+            if (raw != null && !raw.trim().isEmpty()) {
+                java.util.Map<String, Object> m = McpJsonUtil.parseJsonObject(raw);
+                if (m.get("bindHost") != null) {
+                    String h = normalizeBindHost(String.valueOf(m.get("bindHost")));
+                    activeConfig.setBindHost(h);
+                    if (!running) bindHost = h;
+                }
+                if (m.get("port") instanceof Number) {
+                    int p = ((Number) m.get("port")).intValue();
+                    if (p > 0 && p <= 65535) {
+                        activeConfig.setPort(p);
+                        if (!running) port = p;
+                    }
+                }
+                if (m.get("mode") != null) {
+                    activeConfig.setMode(String.valueOf(m.get("mode")));
+                }
+                if (m.get("localFileAccessEnabled") instanceof Boolean) {
+                    activeConfig.setLocalFileAccessEnabled(((Boolean) m.get("localFileAccessEnabled")).booleanValue());
+                }
+                if (m.get("requireTlsProxyOnExternalBind") instanceof Boolean) {
+                    activeConfig.setRequireTlsProxyOnExternalBind(((Boolean) m.get("requireTlsProxyOnExternalBind")).booleanValue());
+                }
+                if (m.get("autoStart") instanceof Boolean) {
+                    webAutoStart = ((Boolean) m.get("autoStart")).booleanValue();
+                }
+            }
+        } catch (Throwable ignored) {}
+    }
+
+    private static void saveWebConfigToDb() {
+        try {
+            java.util.Map<String, Object> m = new java.util.LinkedHashMap<String, Object>();
+            m.put("bindHost", activeConfig.getBindHost());
+            m.put("port", activeConfig.getPort());
+            m.put("mode", activeConfig.getMode());
+            m.put("localFileAccessEnabled", activeConfig.isLocalFileAccessEnabled());
+            m.put("requireTlsProxyOnExternalBind", activeConfig.isRequireTlsProxyOnExternalBind());
+            m.put("autoStart", webAutoStart);
+            core.Db.updateSetingKV(KEY_WEB_CONFIG, McpJsonUtil.toJson(m));
+        } catch (Throwable ignored) {}
+    }
+
+    private static void applyConfigPatch(java.util.Map<String, Object> opts) {
+        if (opts == null) return;
+        if (opts.get("bindHost") != null && !String.valueOf(opts.get("bindHost")).trim().isEmpty()) {
+            String h = normalizeBindHost(String.valueOf(opts.get("bindHost")));
+            activeConfig.setBindHost(h);
+            if (!running) bindHost = h;
+        }
+        if (opts.get("port") != null) {
+            try {
+                int p = (opts.get("port") instanceof Number)
+                        ? ((Number) opts.get("port")).intValue()
+                        : Integer.parseInt(String.valueOf(opts.get("port")).trim());
+                if (p < 1 || p > 65535) throw new IllegalArgumentException("端口必须在 1-65535 之间");
+                activeConfig.setPort(p);
+                if (!running) port = p;
+            } catch (NumberFormatException nfe) {
+                throw new IllegalArgumentException("端口格式无效");
+            }
+        }
+        if (opts.get("mode") != null && !String.valueOf(opts.get("mode")).trim().isEmpty()) {
+            activeConfig.setMode(String.valueOf(opts.get("mode")));
+        }
+        if (opts.get("localFileAccessEnabled") != null) {
+            activeConfig.setLocalFileAccessEnabled(Boolean.parseBoolean(String.valueOf(opts.get("localFileAccessEnabled"))));
+        }
+        if (opts.get("requireTlsProxyOnExternalBind") != null) {
+            activeConfig.setRequireTlsProxyOnExternalBind(Boolean.parseBoolean(String.valueOf(opts.get("requireTlsProxyOnExternalBind"))));
+        }
+        if (opts.get("autoStart") != null) {
+            webAutoStart = Boolean.parseBoolean(String.valueOf(opts.get("autoStart")));
+        }
+        if (opts.get("token") != null && !String.valueOf(opts.get("token")).trim().isEmpty()) {
+            setAuthToken(String.valueOf(opts.get("token")).trim(), true);
+        }
+    }
+
+    private static McpConfig buildConfiguredMcpConfig() {
+        McpConfig cfg = McpConfig.loadDefaults(activeConfig.getPort(), activeConfig.getBindHost());
+        cfg.setMode(activeConfig.getMode());
+        cfg.setLocalFileAccessEnabled(activeConfig.isLocalFileAccessEnabled());
+        cfg.setRequireTlsProxyOnExternalBind(activeConfig.isRequireTlsProxyOnExternalBind());
+        return cfg;
+    }
+
+    public static synchronized java.util.Map<String, Object> startFromWeb(java.util.Map<String, Object> opts) throws IOException {
+        ensureWebConfigLoaded();
+        ensureDisabledToolsLoaded();
+        ensureAuthToken();
+        boolean wasRunning = running;
+        String prevHost = bindHost;
+        int prevPort = port;
+        applyConfigPatch(opts);
+        saveWebConfigToDb();
+        boolean endpointChanged = wasRunning
+                && (!prevHost.equals(activeConfig.getBindHost()) || prevPort != activeConfig.getPort());
+        if (endpointChanged) {
+            stopServer();
+            wasRunning = false;
+        }
+        if (!wasRunning) {
+            McpConfig cfg = buildConfiguredMcpConfig();
+            startWithConfig(cfg, new McpService(true));
+        }
+        return getStatusSnapshot(true);
+    }
+
+    public static synchronized java.util.Map<String, Object> stopFromWeb() {
+        ensureWebConfigLoaded();
+        stopServer();
+        return getStatusSnapshot(true);
+    }
+
+    public static synchronized java.util.Map<String, Object> updateConfigFromWeb(java.util.Map<String, Object> opts) throws IOException {
+        ensureWebConfigLoaded();
+        boolean wasRunning = running;
+        String prevHost = bindHost;
+        int prevPort = port;
+        applyConfigPatch(opts);
+        saveWebConfigToDb();
+        if (wasRunning && (!prevHost.equals(activeConfig.getBindHost()) || prevPort != activeConfig.getPort())) {
+            stopServer();
+            startWithConfig(buildConfiguredMcpConfig(), new McpService(true));
+        }
+        return getStatusSnapshot(true);
+    }
+
+    public static synchronized java.util.Map<String, Object> regenerateTokenFromWeb(String customToken) {
+        ensureWebConfigLoaded();
+        String next = (customToken != null && !customToken.trim().isEmpty())
+                ? customToken.trim() : generateToken();
+        setAuthToken(next, true);
+        return getStatusSnapshot(true);
+    }
+
+    public static synchronized java.util.Map<String, Object> writeLocalClientConfigs(String client, String hostOverride, String transport) {
+        ensureWebConfigLoaded();
+        ensureAuthToken();
+        if (!activeConfig.isLocalFileAccessEnabled()) {
+            throw new IllegalStateException("当前安全策略已禁止本地文件写入 (localFileAccessEnabled=false)");
+        }
+        String c = (client == null || client.trim().isEmpty()) ? "all" : client.trim().toLowerCase(java.util.Locale.ROOT);
+        String tr = "sse".equalsIgnoreCase(transport) ? "sse" : "http";
+        String targetHost = (hostOverride != null && !hostOverride.trim().isEmpty()) ? hostOverride.trim() : preferredAccessHost();
+        int curPort = running ? port : activeConfig.getPort();
+        int savedPort = port;
+        McpService helper = new McpService(true);
+        StringBuilder report = new StringBuilder();
+        port = curPort;
+        try {
+            if ("claude".equals(c) || "all".equals(c)) {
+                report.append(helper.doWriteClaudeConfigs(false, targetHost, tr)).append("\n");
+            }
+            if ("codex".equals(c) || "all".equals(c)) {
+                report.append(helper.doWriteCodexConfig(false, targetHost, tr)).append("\n");
+            }
+        } finally {
+            port = savedPort;
+        }
+        java.util.Map<String, Object> out = new java.util.LinkedHashMap<String, Object>();
+        out.put("report", report.toString().trim());
+        out.put("host", targetHost);
+        out.put("transport", tr);
+        return out;
+    }
+
+    public static void autoStartIfEnabled() {
+        ensureWebConfigLoaded();
+        ensureDisabledToolsLoaded();
+        if (!webAutoStart && !Boolean.parseBoolean(System.getProperty("gsl5.mcp.autostart", "false"))) {
+            return;
+        }
+        try {
+            if (!running) {
+                startFromWeb(null);
+                System.out.println("[GSL5-WEB] MCP auto-started on " + bindHost + ":" + port);
+            }
+        } catch (Throwable t) {
+            Log.error(t);
+            System.err.println("[GSL5-WEB] MCP auto-start failed: " + t.getMessage());
+        }
+    }
+
+    public static synchronized java.util.Map<String, Object> getStatusSnapshot(boolean includeToken) {
+        ensureWebConfigLoaded();
+        ensureDisabledToolsLoaded();
+        ensureAuthToken();
+        String primary = preferredAccessHost();
+        int curPort = running ? port : activeConfig.getPort();
+        String curHost = running ? bindHost : activeConfig.getBindHost();
+
+        java.util.List<java.util.Map<String, Object>> catalog = listAllToolsCatalog();
+        int disabledCount = 0;
+        for (java.util.Map<String, Object> t : catalog) {
+            if (!Boolean.TRUE.equals(t.get("enabled"))) disabledCount++;
+        }
+
+        java.util.Map<String, Object> out = new java.util.LinkedHashMap<String, Object>();
+        out.put("running", running);
+        out.put("bindHost", curHost);
+        out.put("port", curPort);
+        out.put("mode", activeConfig.getMode());
+        out.put("localFileAccessEnabled", activeConfig.isLocalFileAccessEnabled());
+        out.put("requireTlsProxyOnExternalBind", activeConfig.isRequireTlsProxyOnExternalBind());
+        out.put("autoStart", webAutoStart);
+        out.put("canManage", includeToken);
+        out.put("tokenMasked", maskToken(authToken));
+        if (includeToken) {
+            out.put("token", authToken);
+        }
+        out.put("preferredHost", primary);
+        out.put("preferredMcpUrl", "http://" + primary + ":" + curPort + "/mcp");
+        out.put("preferredSseUrl", "http://" + primary + ":" + curPort + "/sse");
+        out.put("accessUrls", listAccessUrlsFor(curHost, curPort));
+        out.put("totalTools", catalog.size());
+        out.put("enabledTools", catalog.size() - disabledCount);
+        out.put("disabledTools", disabledCount);
+
+        java.util.Map<String, String> clients = new java.util.LinkedHashMap<String, String>();
+        if (includeToken) {
+            int savedPort = port;
+            port = curPort;
+            try {
+                clients.put("claudeJson", buildMcpJson(primary, "http"));
+                clients.put("claudeSseJson", buildMcpJson(primary, "sse"));
+                clients.put("codexToml", buildCodexToml(primary, "http"));
+                clients.put("claudeCli", "claude mcp add --transport http gsl5 http://" + primary + ":" + curPort
+                        + "/mcp --header \"Authorization: Bearer " + authToken + "\"");
+            } finally {
+                port = savedPort;
+            }
+        }
+        out.put("clientConfigs", clients);
+
+        java.util.Map<String, Object> metrics = bootstrap != null
+                ? new java.util.LinkedHashMap<String, Object>(bootstrap.collectMetrics())
+                : new java.util.LinkedHashMap<String, Object>();
+        int shellCount = 0;
+        try { shellCount = Math.max(0, core.Db.getAllShell().size() - 1); } catch (Exception ignored) {}
+        metrics.put("totalShells", shellCount);
+        if (!metrics.containsKey("totalRequests")) metrics.put("totalRequests", 0L);
+        if (!metrics.containsKey("totalErrors")) metrics.put("totalErrors", 0L);
+        if (!metrics.containsKey("activeSessions")) metrics.put("activeSessions", 0);
+        if (!metrics.containsKey("activeSseStreams")) metrics.put("activeSseStreams", 0);
+        if (!metrics.containsKey("cachedShells")) metrics.put("cachedShells", shellCache != null ? shellCache.size() : 0);
+        out.put("metrics", metrics);
+        out.put("recentLogs", readRecentMcpAccessLogs(40));
+        return out;
+    }
+
+    private static java.util.List<String> listAccessUrlsFor(String host, int p) {
+        java.util.LinkedHashSet<String> urls = new java.util.LinkedHashSet<String>();
+        if (host != null && !"0.0.0.0".equals(host) && !"::".equals(host) && !host.isEmpty()) {
+            String h = host.startsWith("/") ? host.substring(1) : host;
+            urls.add("http://" + h + ":" + p);
+            if (!"127.0.0.1".equals(h)) urls.add("http://127.0.0.1:" + p);
+        } else {
+            for (String ip : listLocalIpv4()) urls.add("http://" + ip + ":" + p);
+        }
+        return new java.util.ArrayList<String>(urls);
+    }
+
+    private static java.util.List<String> readRecentMcpAccessLogs(int maxLines) {
+        java.util.List<String> out = new java.util.ArrayList<String>();
+        try {
+            String pathStr = activeConfig != null ? activeConfig.getAccessLogPath() : null;
+            if (pathStr == null || pathStr.trim().isEmpty()) return out;
+            java.nio.file.Path p = java.nio.file.Paths.get(pathStr);
+            if (!java.nio.file.Files.isRegularFile(p)) return out;
+            java.util.List<String> lines = java.nio.file.Files.readAllLines(p, StandardCharsets.UTF_8);
+            int start = Math.max(0, lines.size() - maxLines);
+            for (int i = lines.size() - 1; i >= start; i--) {
+                String line = lines.get(i).trim();
+                if (!line.isEmpty()) out.add(line);
+            }
+        } catch (Throwable ignored) {}
+        return out;
+    }
+
+    @SuppressWarnings("unchecked")
+    private static java.util.List<java.util.Map<String, Object>> getAllToolsTemplate() {
+        java.util.List<java.util.Map<String, Object>> cached = cachedAllToolsTemplate;
+        if (cached != null) return cached;
+        synchronized (McpService.class) {
+            if (cachedAllToolsTemplate != null) return cachedAllToolsTemplate;
+            String raw = new McpService(true).buildRawToolsListJson(0);
+            java.util.Map<String, Object> doc = McpJsonUtil.parseJsonObject(raw);
+            Object resObj = doc.get("result");
+            java.util.List<java.util.Map<String, Object>> list = new java.util.ArrayList<java.util.Map<String, Object>>();
+            if (resObj instanceof java.util.Map) {
+                Object tObj = ((java.util.Map<?, ?>) resObj).get("tools");
+                if (tObj instanceof java.util.List) {
+                    for (Object item : (java.util.List<?>) tObj) {
+                        if (item instanceof java.util.Map) {
+                            list.add((java.util.Map<String, Object>) item);
+                        }
+                    }
+                }
+            }
+            cachedAllToolsTemplate = java.util.Collections.unmodifiableList(list);
+            return cachedAllToolsTemplate;
+        }
+    }
+
+    @SuppressWarnings("unchecked")
+    public static java.util.List<java.util.Map<String, Object>> listAllToolsCatalog() {
+        ensureDisabledToolsLoaded();
+        scanPluginTools();
+        java.util.Map<String, java.util.Set<String>> pluginPayloads = new java.util.LinkedHashMap<String, java.util.Set<String>>();
+        for (PluginToolInfo info : PLUGIN_TOOLS) {
+            java.util.Set<String> pls = pluginPayloads.get(info.name);
+            if (pls == null) {
+                pls = new java.util.LinkedHashSet<String>();
+                pluginPayloads.put(info.name, pls);
+            }
+            if (info.payloadName != null && !info.payloadName.isEmpty()) {
+                pls.add(info.payloadName);
+            }
+        }
+
+        java.util.List<java.util.Map<String, Object>> out = new java.util.ArrayList<java.util.Map<String, Object>>();
+        for (java.util.Map<String, Object> rawTool : getAllToolsTemplate()) {
+            String name = String.valueOf(rawTool.get("name"));
+            String desc = rawTool.get("description") != null ? String.valueOf(rawTool.get("description")) : "";
+            boolean isPluginTool = pluginPayloads.containsKey(name);
+
+            java.util.List<java.util.Map<String, Object>> params = new java.util.ArrayList<java.util.Map<String, Object>>();
+            java.util.Set<String> reqSet = new java.util.LinkedHashSet<String>();
+            Object schemaObj = rawTool.get("inputSchema");
+            if (schemaObj instanceof java.util.Map) {
+                java.util.Map<String, Object> schemaMap = (java.util.Map<String, Object>) schemaObj;
+                if (schemaMap.get("required") instanceof java.util.List) {
+                    for (Object r : (java.util.List<?>) schemaMap.get("required")) {
+                        if (r != null) reqSet.add(String.valueOf(r));
+                    }
+                }
+                if (schemaMap.get("properties") instanceof java.util.Map) {
+                    java.util.Map<String, Object> props = (java.util.Map<String, Object>) schemaMap.get("properties");
+                    for (java.util.Map.Entry<String, Object> pe : props.entrySet()) {
+                        java.util.Map<String, Object> pf = new java.util.LinkedHashMap<String, Object>();
+                        pf.put("name", pe.getKey());
+                        pf.put("required", reqSet.contains(pe.getKey()));
+                        if (pe.getValue() instanceof java.util.Map) {
+                            java.util.Map<?, ?> pv = (java.util.Map<?, ?>) pe.getValue();
+                            pf.put("type", pv.get("type") != null ? String.valueOf(pv.get("type")) : "string");
+                            pf.put("description", pv.get("description") != null ? String.valueOf(pv.get("description")) : "");
+                            if (pv.get("default") != null) pf.put("defaultValue", String.valueOf(pv.get("default")));
+                        } else {
+                            pf.put("type", "string");
+                            pf.put("description", "");
+                        }
+                        params.add(pf);
+                    }
+                }
+            }
+
+            java.util.Map<String, Object> entry = new java.util.LinkedHashMap<String, Object>();
+            entry.put("name", name);
+            entry.put("description", desc);
+            entry.put("category", classifyToolCategory(name, isPluginTool));
+            entry.put("enabled", isToolEnabled(name));
+            entry.put("readOnlyAllowed", McpSecurityFilter.isReadOnlyTool(name));
+            entry.put("untrustedOutput", McpSecurityFilter.isUntrustedOutputTool(name));
+            entry.put("isPluginTool", isPluginTool);
+            entry.put("supportedPayloads", isPluginTool
+                    ? new java.util.ArrayList<String>(pluginPayloads.get(name))
+                    : java.util.Collections.<String>emptyList());
+            entry.put("params", params);
+            entry.put("inputSchema", schemaObj);
+            out.add(entry);
+        }
+        return out;
+    }
+
+    private static String classifyToolCategory(String name, boolean isPluginTool) {
+        if (isPluginTool || name.startsWith("plugin_")) return "插件与后渗透";
+        if (name.startsWith("mcp_")) return "MCP 控制与异步任务";
+        if (name.startsWith("file_")) return "文件传输与管理";
+        if (name.startsWith("db_")) return "远程数据库";
+        if (name.startsWith("net_") || name.startsWith("pivot_") || name.startsWith("cred_")) return "内网探测与横向";
+        if (name.startsWith("shell_exec") || "jvm_shellcode".equals(name) || "process_list".equals(name)) return "命令与进程控制";
+        if (name.startsWith("shell_")) return "Shell 会话管理";
+        return "载荷、C2 与系统配置";
+    }
+
+    public static java.util.Map<String, Object> invokeToolFromWeb(String toolName, java.util.Map<String, Object> args) {
+        final McpToolDispatcher disp;
+        final McpService delegate;
+        synchronized (McpService.class) {
+            ensureWebConfigLoaded();
+            ensureDisabledToolsLoaded();
+            if (!isToolEnabled(toolName)) {
+                throw new IllegalStateException("MCP 工具已禁用: " + toolName);
+            }
+            if (toolDispatcher == null) {
+                initRuntimeSubsystems(activeConfig != null ? activeConfig : McpConfig.loadDefaults(DEFAULT_PORT, DEFAULT_BIND));
+            }
+            disp = toolDispatcher;
+            delegate = new McpService(true);
+        }
+        return disp.invokeDirect(toolName, args, delegate.createToolInvoker());
+    }
 
     private void stopMcpServer() {
         if (!running && bootstrap == null) return;
@@ -1495,44 +2019,221 @@ public class McpService implements Plugin, McpServerBootstrap.RouteDelegate {
         try {
             java.util.List<Class> classes = scanPluginClasses();
             for (Class<?> clazz : classes) {
-                PluginAnnotation pa = clazz.getAnnotation(PluginAnnotation.class);
-                if (pa == null) continue;
-                for (java.lang.reflect.Method m : clazz.getMethods()) {
-                    McpTool ann = m.getAnnotation(McpTool.class);
-                    if (ann == null) continue;
-                    String toolName = ann.name().isEmpty() ? m.getName() : ann.name();
-                    String fullName = "plugin_" + clazz.getSimpleName() + "_" + toolName;
+                registerPluginClassTools(clazz, null);
+            }
+            try {
+                String[] extJars = core.Db.getAllPlugin();
+                if (extJars != null) {
+                    for (String p : extJars) {
+                        if (p != null && !p.trim().isEmpty()) {
+                            java.io.File jf = new java.io.File(p.trim());
+                            if (jf.isFile()) {
+                                scanExternalPluginJarInternal(jf, null, null);
+                            }
+                        }
+                    }
+                }
+            } catch (Throwable ignore) { }
+        } catch (Throwable e) {
+            System.out.println("[MCP] scanPluginTools error: " + e);
+        }
+    }
+
+    private static void registerPluginClassTools(Class<?> clazz, java.util.List<String> discoveredTools) {
+        if (clazz == null) return;
+        try {
+            PluginAnnotation pa = clazz.getAnnotation(PluginAnnotation.class);
+            if (pa == null) return;
+            for (java.lang.reflect.Method m : clazz.getMethods()) {
+                McpTool ann = m.getAnnotation(McpTool.class);
+                if (ann == null) continue;
+                String toolName = ann.name().isEmpty() ? m.getName() : ann.name();
+                String fullName = "plugin_" + clazz.getSimpleName() + "_" + toolName;
+                boolean exists = false;
+                for (PluginToolInfo cur : PLUGIN_TOOLS) {
+                    if (cur.name.equals(fullName) && cur.pluginClass.equals(clazz)) {
+                        exists = true;
+                        break;
+                    }
+                }
+                if (!exists) {
                     PLUGIN_TOOLS.add(new PluginToolInfo(fullName, clazz, pa.payloadName(), m, ann));
                     System.out.println("[MCP] plugin tool: " + fullName + " -> " + clazz.getName());
                 }
+                if (discoveredTools != null && !discoveredTools.contains(fullName)) {
+                    discoveredTools.add(fullName);
+                }
             }
-        } catch (Exception e) {
-            System.out.println("[MCP] scanPluginTools error: " + e);
+        } catch (Throwable ignore) { }
+    }
+
+    private static final java.util.Map<String, java.util.Set<String>> EXTERNAL_JAR_CLASSES =
+            new java.util.concurrent.ConcurrentHashMap<String, java.util.Set<String>>();
+
+    public static synchronized java.util.Map<String, Object> inspectPluginJar(java.io.File jarFile) {
+        return scanExternalPluginJar(jarFile, false);
+    }
+
+    public static synchronized java.util.Map<String, Object> scanExternalPluginJar(java.io.File jarFile) {
+        return scanExternalPluginJar(jarFile, true);
+    }
+
+    public static synchronized int unregisterExternalPluginJar(String jarPath) {
+        if (jarPath == null || jarPath.trim().isEmpty()) return 0;
+        String raw = jarPath.trim();
+        String canonical = raw;
+        try { canonical = new java.io.File(raw).getCanonicalPath(); } catch (Exception ignored) {}
+        java.util.Set<String> classNames = EXTERNAL_JAR_CLASSES.remove(canonical);
+        if (classNames == null) classNames = EXTERNAL_JAR_CLASSES.remove(raw);
+        if (classNames == null || classNames.isEmpty()) {
+            java.io.File jf = new java.io.File(raw);
+            if (jf.isFile()) {
+                classNames = new java.util.LinkedHashSet<String>();
+                try (java.util.jar.JarFile jar = new java.util.jar.JarFile(jf)) {
+                    java.util.Enumeration<java.util.jar.JarEntry> en = jar.entries();
+                    while (en.hasMoreElements()) {
+                        java.util.jar.JarEntry je = en.nextElement();
+                        String n = je.getName();
+                        if (n != null && n.endsWith(".class") && !n.contains("$")) {
+                            classNames.add(n.substring(0, n.length() - 6).replace('/', '.'));
+                        }
+                    }
+                } catch (Throwable ignored) {}
+            }
         }
+        int removed = 0;
+        if (classNames != null && !classNames.isEmpty()) {
+            java.util.Iterator<PluginToolInfo> it = PLUGIN_TOOLS.iterator();
+            while (it.hasNext()) {
+                PluginToolInfo info = it.next();
+                if (info.pluginClass != null && classNames.contains(info.pluginClass.getName())) {
+                    it.remove();
+                    removed++;
+                }
+            }
+        }
+        cachedAllToolsTemplate = null;
+        if (toolDispatcher != null) {
+            try { toolDispatcher.invalidateSchemaCache(); } catch (Throwable ignored) {}
+        }
+        return removed;
+    }
+
+    private static java.util.Map<String, Object> scanExternalPluginJar(java.io.File jarFile, boolean registerTools) {
+        java.util.List<String> pluginClasses = new java.util.ArrayList<String>();
+        java.util.List<String> mcpTools = new java.util.ArrayList<String>();
+        java.util.Map<String, Object> res = new java.util.LinkedHashMap<String, Object>();
+        res.put("exists", jarFile != null && jarFile.isFile());
+        res.put("size", jarFile != null && jarFile.isFile() ? jarFile.length() : 0L);
+        if (jarFile != null && jarFile.isFile()) {
+            if (registerTools) {
+                scanPluginTools();
+            }
+            core.ApplicationContext.loadExternalPluginJar(jarFile);
+            scanExternalPluginJarInternal(jarFile, pluginClasses, registerTools ? mcpTools : null);
+            try {
+                String canonical = jarFile.getCanonicalPath();
+                if (!pluginClasses.isEmpty()) {
+                    EXTERNAL_JAR_CLASSES.put(canonical, new java.util.LinkedHashSet<String>(pluginClasses));
+                }
+            } catch (Throwable ignored) {}
+            if (!registerTools) {
+                for (String clsName : pluginClasses) {
+                    try {
+                        Class<?> clazz = Class.forName(clsName, false, core.ApplicationContext.getPluginClassLoader());
+                        for (java.lang.reflect.Method m : clazz.getMethods()) {
+                            McpTool ann = m.getAnnotation(McpTool.class);
+                            if (ann == null) continue;
+                            String tn = ann.name().isEmpty() ? m.getName() : ann.name();
+                            String full = "plugin_" + clazz.getSimpleName() + "_" + tn;
+                            if (!mcpTools.contains(full)) mcpTools.add(full);
+                        }
+                    } catch (Throwable ignore) { }
+                }
+            } else {
+                cachedAllToolsTemplate = null;
+                if (toolDispatcher != null) {
+                    toolDispatcher.invalidateSchemaCache();
+                }
+            }
+        }
+        res.put("pluginClasses", pluginClasses);
+        res.put("mcpTools", mcpTools);
+        return res;
+    }
+
+    private static void scanExternalPluginJarInternal(java.io.File jarFile,
+                                                      java.util.List<String> pluginClasses,
+                                                      java.util.List<String> registeredTools) {
+        if (jarFile == null || !jarFile.isFile()) return;
+        ClassLoader loader = core.ApplicationContext.getPluginClassLoader();
+        try (java.util.jar.JarFile jf = new java.util.jar.JarFile(jarFile)) {
+            java.util.Enumeration<java.util.jar.JarEntry> en = jf.entries();
+            while (en.hasMoreElements()) {
+                String n = en.nextElement().getName();
+                if (!n.endsWith(".class") || n.indexOf('$') >= 0) continue;
+                String cn = n.substring(0, n.length() - 6).replace('/', '.');
+                try {
+                    Class<?> c = Class.forName(cn, false, loader);
+                    if (c.getAnnotation(PluginAnnotation.class) != null) {
+                        if (pluginClasses != null && !pluginClasses.contains(cn)) {
+                            pluginClasses.add(cn);
+                        }
+                        if (registeredTools != null || pluginClasses == null) {
+                            registerPluginClassTools(c, registeredTools);
+                        }
+                    }
+                } catch (Throwable ignore) { }
+            }
+        } catch (Throwable ignore) { }
     }
 
     /** Scan plugin classes without touching ApplicationContext (its static init can fail headless). */
     private static java.util.List<Class> scanPluginClasses() {
         java.util.List<Class> out = new java.util.ArrayList<>();
+        java.util.Set<String> seenNames = new java.util.HashSet<>();
         try {
-            java.net.URL url = McpService.class.getResource("/shells/plugins/");
-            if (url == null) return out;
-            if ("jar".equals(url.getProtocol())) {
-                java.net.JarURLConnection conn = (java.net.JarURLConnection) url.openConnection();
-                java.util.jar.JarFile jar = conn.getJarFile();
-                java.util.Enumeration<java.util.jar.JarEntry> en = jar.entries();
-                while (en.hasMoreElements()) {
-                    String n = en.nextElement().getName();
-                    if (n.startsWith("shells/plugins/") && n.endsWith(".class") && n.indexOf('$') < 0) {
-                        String cn = n.substring(0, n.length() - 6).replace('/', '.');
-                        try {
-                            Class<?> c = Class.forName(cn, false, McpService.class.getClassLoader());
-                            if (c.getAnnotation(PluginAnnotation.class) != null) out.add(c);
-                        } catch (Throwable ignore) { }
+            // Probe a guaranteed .class resource because Fat JARs often omit explicit directory entries like /shells/plugins/
+            java.net.URL markerUrl = McpService.class.getResource("/shells/plugins/generic/McpService.class");
+            if (markerUrl != null) {
+                if ("jar".equals(markerUrl.getProtocol())) {
+                    java.net.JarURLConnection conn = (java.net.JarURLConnection) markerUrl.openConnection();
+                    scanPluginJar(conn.getJarFile(), out, seenNames);
+                } else if ("file".equals(markerUrl.getProtocol())) {
+                    java.io.File markerFile = new java.io.File(markerUrl.toURI());
+                    java.io.File genericDir = markerFile.getParentFile();
+                    java.io.File pluginsDir = genericDir != null ? genericDir.getParentFile() : null;
+                    if (pluginsDir != null && pluginsDir.isDirectory()) {
+                        collectPluginClasses(pluginsDir, out, seenNames);
                     }
                 }
-            } else if ("file".equals(url.getProtocol())) {
-                collectPluginClasses(new java.io.File(url.toURI()), out);
+            }
+            if (out.isEmpty()) {
+                java.net.URL dirUrl = McpService.class.getResource("/shells/plugins/");
+                if (dirUrl != null) {
+                    if ("jar".equals(dirUrl.getProtocol())) {
+                        java.net.JarURLConnection conn = (java.net.JarURLConnection) dirUrl.openConnection();
+                        scanPluginJar(conn.getJarFile(), out, seenNames);
+                    } else if ("file".equals(dirUrl.getProtocol())) {
+                        collectPluginClasses(new java.io.File(dirUrl.toURI()), out, seenNames);
+                    }
+                }
+            }
+            if (out.isEmpty()) {
+                java.security.CodeSource cs = McpService.class.getProtectionDomain().getCodeSource();
+                if (cs != null && cs.getLocation() != null) {
+                    java.io.File loc = new java.io.File(cs.getLocation().toURI());
+                    if (loc.isFile() && loc.getName().endsWith(".jar")) {
+                        try (java.util.jar.JarFile jf = new java.util.jar.JarFile(loc)) {
+                            scanPluginJar(jf, out, seenNames);
+                        }
+                    } else if (loc.isDirectory()) {
+                        java.io.File pDir = new java.io.File(loc, "shells/plugins");
+                        if (pDir.isDirectory()) {
+                            collectPluginClasses(pDir, out, seenNames);
+                        }
+                    }
+                }
             }
         } catch (Exception e) {
             System.out.println("[MCP] scanPluginClasses error: " + e);
@@ -1540,23 +2241,42 @@ public class McpService implements Plugin, McpServerBootstrap.RouteDelegate {
         return out;
     }
 
-    private static void collectPluginClasses(java.io.File dir, java.util.List<Class> out) {
+    private static void scanPluginJar(java.util.jar.JarFile jar, java.util.List<Class> out, java.util.Set<String> seenNames) {
+        if (jar == null) return;
+        java.util.Enumeration<java.util.jar.JarEntry> en = jar.entries();
+        while (en.hasMoreElements()) {
+            String n = en.nextElement().getName();
+            if (n.startsWith("shells/plugins/") && n.endsWith(".class") && n.indexOf('$') < 0) {
+                String cn = n.substring(0, n.length() - 6).replace('/', '.');
+                addPluginClassIfAnnotated(cn, out, seenNames);
+            }
+        }
+    }
+
+    private static void collectPluginClasses(java.io.File dir, java.util.List<Class> out, java.util.Set<String> seenNames) {
         java.io.File[] fs = dir.listFiles();
         if (fs == null) return;
         for (java.io.File f : fs) {
             if (f.isDirectory()) {
-                collectPluginClasses(f, out);
+                collectPluginClasses(f, out, seenNames);
             } else if (f.getName().endsWith(".class") && f.getName().indexOf('$') < 0) {
-                try {
-                    String rel = f.getPath().replace('\\', '/');
-                    int idx = rel.indexOf("shells/plugins/");
-                    if (idx < 0) continue;
-                    String cn = rel.substring(idx).replace('/', '.').replace(".class", "");
-                    Class<?> c = Class.forName(cn, false, McpService.class.getClassLoader());
-                    if (c.getAnnotation(PluginAnnotation.class) != null) out.add(c);
-                } catch (Throwable ignore) { }
+                String rel = f.getPath().replace('\\', '/');
+                int idx = rel.indexOf("shells/plugins/");
+                if (idx < 0) continue;
+                String cn = rel.substring(idx).replace('/', '.').replace(".class", "");
+                addPluginClassIfAnnotated(cn, out, seenNames);
             }
         }
+    }
+
+    private static void addPluginClassIfAnnotated(String className, java.util.List<Class> out, java.util.Set<String> seenNames) {
+        if (!seenNames.add(className)) return;
+        try {
+            Class<?> c = Class.forName(className, false, McpService.class.getClassLoader());
+            if (c.getAnnotation(PluginAnnotation.class) != null) {
+                out.add(c);
+            }
+        } catch (Throwable ignore) { }
     }
 
     private static PluginToolInfo findPluginTool(String name) {
@@ -1675,6 +2395,20 @@ public class McpService implements Plugin, McpServerBootstrap.RouteDelegate {
 
     // ==================== TOOLS LIST ====================
     private String toolsList(Object id) {
+        ensureDisabledToolsLoaded();
+        java.util.List<java.util.Map<String, Object>> enabled = new java.util.ArrayList<java.util.Map<String, Object>>();
+        for (java.util.Map<String, Object> tool : getAllToolsTemplate()) {
+            Object nObj = tool.get("name");
+            if (nObj != null && isToolEnabled(String.valueOf(nObj))) {
+                enabled.add(tool);
+            }
+        }
+        java.util.Map<String, Object> res = new java.util.LinkedHashMap<String, Object>();
+        res.put("tools", enabled);
+        return McpEnvelope.jsonRpcResult(id, res);
+    }
+
+    private String buildRawToolsListJson(Object id) {
         StringBuilder sb = new StringBuilder();
         sb.append("{\"jsonrpc\":\"2.0\",\"id\":").append(toJson(id)).append(",\"result\":{\"tools\":[");
         // Shell CRUD (5)
@@ -1771,8 +2505,8 @@ public class McpService implements Plugin, McpServerBootstrap.RouteDelegate {
     }
 
     // ==================== TOOLS CALL DISPATCH ====================
-    private String toolsCall(String sessionId, Object params, Object id, McpObservability.RequestAudit audit) {
-        return toolDispatcher.handleToolsCall(sessionId, params, id, audit, new McpToolDispatcher.ToolInvoker() {
+    private McpToolDispatcher.ToolInvoker createToolInvoker() {
+        return new McpToolDispatcher.ToolInvoker() {
             @Override
             public String getToolsListJson() {
                 return toolsList(0);
@@ -1782,11 +2516,18 @@ public class McpService implements Plugin, McpServerBootstrap.RouteDelegate {
             public String invokeBuiltinOrPlugin(String name, Map<String, Object> a) throws Exception {
                 return executeToolByName(name, a);
             }
-        });
+        };
+    }
+
+    private String toolsCall(String sessionId, Object params, Object id, McpObservability.RequestAudit audit) {
+        return toolDispatcher.handleToolsCall(sessionId, params, id, audit, createToolInvoker());
     }
 
     /** Single dispatch point for every tool by name; also the entry used by async tasks. */
     private String executeToolByName(String name, Map<String, Object> a) throws Exception {
+        if (!isToolEnabled(name)) {
+            throw McpToolException.permissionDenied("Tool '" + name + "' is disabled by MCP manager");
+        }
         String text;
         switch (name) {
                 case "shell_count":  text = shellCount(a); break;
@@ -3901,10 +4642,24 @@ public class McpService implements Plugin, McpServerBootstrap.RouteDelegate {
         } catch (Exception e) { return "\u5bfc\u5165\u5931\u8d25: " + e.getMessage(); }
     }
 
+    private static boolean isProtectedSettingKey(String key) {
+        if (key == null) return false;
+        String k = key.trim().toLowerCase(java.util.Locale.ROOT);
+        return k.equals("web_jwt_secret")
+                || k.startsWith("web_jwt_")
+                || k.equals(KEY_DISABLED_TOOLS)
+                || k.equals(KEY_WEB_CONFIG)
+                || k.startsWith("mcp.");
+    }
+
     // --- Settings ---
     private String settingsGet(Map<String, Object> a) {
         if (a.containsKey("key")) {
-            String val = Db.getSetingValue((String) a.get("key"));
+            String key = a.get("key") != null ? String.valueOf(a.get("key")) : null;
+            if (isProtectedSettingKey(key)) {
+                throw McpToolException.permissionDenied("Access to protected setting key '" + key + "' is forbidden");
+            }
+            String val = Db.getSetingValue(key);
             return val != null ? val : "(null)";
         }
         StringBuilder sb = new StringBuilder();
@@ -3917,7 +4672,15 @@ public class McpService implements Plugin, McpServerBootstrap.RouteDelegate {
     }
 
     private String settingsSet(Map<String, Object> a) {
-        return Db.updateSetingKV((String) a.get("key"), (String) a.get("value")) ? "\u8bbe\u7f6e\u6210\u529f" : "\u8bbe\u7f6e\u5931\u8d25";
+        String key = a.get("key") != null ? String.valueOf(a.get("key")) : null;
+        if (key == null || key.trim().isEmpty()) {
+            throw McpToolException.invalidParam("Missing setting key");
+        }
+        if (isProtectedSettingKey(key)) {
+            throw McpToolException.permissionDenied("Modifying protected setting key '" + key + "' is forbidden");
+        }
+        String val = a.get("value") != null ? String.valueOf(a.get("value")) : "";
+        return Db.updateSetingKV(key, val) ? "\u8bbe\u7f6e\u6210\u529f" : "\u8bbe\u7f6e\u5931\u8d25";
     }
 
     // ==================== Config File ====================
@@ -4857,12 +5620,8 @@ public class McpService implements Plugin, McpServerBootstrap.RouteDelegate {
     }
 
     private static String b64Utf16(String s) {
-        try {
-            byte[] u = s.getBytes("UTF-16LE");
-            return javax.xml.bind.DatatypeConverter.printBase64Binary(u);
-        } catch (Exception e) {
-            return java.util.Base64.getEncoder().encodeToString(s.getBytes(java.nio.charset.StandardCharsets.UTF_16LE));
-        }
+        if (s == null) return "";
+        return Base64.getEncoder().encodeToString(s.getBytes(java.nio.charset.StandardCharsets.UTF_16LE));
     }
 
     // ---- cred_spray: try user:pass pairs against many hosts via the shell (SMB probe, lockout-aware) ----

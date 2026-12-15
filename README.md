@@ -15,6 +15,7 @@
 - [更新日志](#更新日志)
 - [核心特性](#核心特性)
 - [快速开始](#快速开始)
+- [Web UI 截图](#web-ui-截图)
 - [使用指南](#使用指南)
 - [MCP 服务（AI 操控）](#mcp-服务ai-操控)
 - [配置文件](#配置文件)
@@ -384,6 +385,32 @@ java -jar gsl5.jar web 0.0.0.0:8088 127.0.0.1  # 端口 + 绑定地址（顺序�
 - **3.1.2**：命令回显修复 + JNI 自动加载 — [Release](https://github.com/kali789123/GodzillaSuper/releases/tag/3.1.2) · [jar](https://github.com/kali789123/GodzillaSuper/releases/download/3.1.2/gsl5.jar)
 - **3.1.1**：PHP 免杀 0KB 修复 — [Release](https://github.com/kali789123/GodzillaSuper/releases/tag/3.1.1) · [jar](https://github.com/kali789123/GodzillaSuper/releases/download/3.1.1/gsl5.jar)
 - **3.1.0**：NetCore + 全局 MCP — [Release](https://github.com/kali789123/GodzillaSuper/releases/tag/3.1.0) · [jar](https://github.com/kali789123/GodzillaSuper/releases/download/3.1.0/gsl5.jar)
+
+---
+
+## Web UI 截图
+
+> 以下为 `java -jar gsl5.jar web` 启动后的 Web UI 实际界面（演示数据）。
+
+| 登录页 | 主界面（Shell 管理） |
+|---|---|
+| ![登录页](docs/screenshots/webui-login.png) | ![主界面](docs/screenshots/webui-main.png) |
+
+| 生成 WebShell | MCP 服务与工具管理 |
+|---|---|
+| ![生成 WebShell](docs/screenshots/webui-generate.png) | ![MCP 服务与工具管理](docs/screenshots/webui-mcp.png) |
+
+| 插件管理 | 应用设置与用户 |
+|---|---|
+| ![插件管理](docs/screenshots/webui-plugins.png) | ![应用设置与用户](docs/screenshots/webui-settings.png) |
+
+| 界面效果 | Shell 工作台 |
+|---|---|
+| ![界面效果](docs/screenshots/webui-effects.png) | ![Shell 工作台](docs/screenshots/webui-workspace.png) |
+
+| 新增 Shell 配置 |
+|---|
+| ![新增 Shell 配置](docs/screenshots/webui-shell-form.png) |
 
 ---
 

@@ -8,6 +8,7 @@ import core.web.api.CmdApi;
 import core.web.api.DbApi;
 import core.web.api.FileApi;
 import core.web.api.McpApi;
+import core.web.api.PageThemeApi;
 import core.web.api.PluginApi;
 import core.web.api.ShellApi;
 import core.web.api.TerminalWsHandler;
@@ -71,6 +72,7 @@ public final class WebServerBootstrap {
             DbApi dbApi = new DbApi(sessionManager);
             TunnelApi tunnelApi = new TunnelApi(tunnelManager);
             PluginApi pluginApi = new PluginApi(sessionManager, taskManager, pluginRegistry);
+            PageThemeApi pageThemeApi = new PageThemeApi(config);
             McpApi mcpApi = new McpApi();
             AuditSettingsApi auditSettingsApi = new AuditSettingsApi(authService, taskManager, sessionManager);
             TerminalWsHandler terminalWs = new TerminalWsHandler(sessionManager);
@@ -196,6 +198,13 @@ public final class WebServerBootstrap {
             router.get("/api/tasks/{id}", wrap(auditSettingsApi::getTask));
             router.post("/api/tasks/{id}/cancel", wrap(auditSettingsApi::cancelTask));
 
+            // Login page styles & custom page packages
+            router.get("/api/pages", wrap(pageThemeApi::list));
+            router.post("/api/pages/login-style", wrap(pageThemeApi::setLoginStyle));
+            router.post("/api/pages/custom/upload", wrap(pageThemeApi::uploadCustom));
+            router.post("/api/pages/custom/switch", wrap(pageThemeApi::switchCustom));
+            router.post("/api/pages/custom/delete", wrap(pageThemeApi::deleteCustom));
+
             // WebSockets
             router.get("/ws/events", Handlers.websocket(eventsWs));
             router.get("/ws/terminal/{id}", Handlers.websocket(terminalWs));
@@ -290,6 +299,10 @@ public final class WebServerBootstrap {
             String path = exchange.getRequestPath();
             if (path != null && (path.startsWith("/api/") || path.startsWith("/ws/"))) {
                 WebJson.sendError(exchange, 404, "NOT_FOUND", "Endpoint not found: " + path);
+                return;
+            }
+            if (PageThemeService.isCustomPagePath(path)) {
+                PageThemeService.serveCustomFile(exchange, path);
                 return;
             }
             String rel = (path == null || "/".equals(path)) ? "index.html" : path.replaceFirst("^/+", "");

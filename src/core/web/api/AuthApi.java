@@ -69,6 +69,8 @@ public final class AuthApi {
         out.put("maxFailures", authService.getEffectiveMaxFailures());
         out.put("windowSeconds", authService.getEffectiveWindowSeconds());
         out.put("lockSeconds", authService.getEffectiveLockSeconds());
+        out.put("loginStyle", core.web.PageThemeService.getActiveLoginStyle());
+        out.put("customPage", core.web.PageThemeService.getActiveCustomPage());
         WebJson.sendOk(exchange, out);
     }
 

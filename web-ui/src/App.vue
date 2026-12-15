@@ -110,6 +110,16 @@
           </div>
         </div>
 
+        <!-- 页面切换 -->
+        <button
+          type="button"
+          class="menu-trigger"
+          title="登录页风格 / 自定义页面切换"
+          @click="menuAction('pageSwitch')"
+        >
+          <DesktopIcons name="effects" :size="13" /> 页面切换
+        </button>
+
         <!-- 插件 -->
         <div class="menu-root">
           <button
@@ -283,7 +293,7 @@
     <dialog
       ref="featureModalRef"
       :class="{
-        'dialog-wide': featureModal === 'gen' || featureModal === 'tunnels',
+        'dialog-wide': featureModal === 'gen' || featureModal === 'tunnels' || featureModal === 'pageSwitch',
         'dialog-xl': featureModal === 'audit' || featureModal === 'settings' || featureModal === 'c2Profile' || featureModal === 'plugins' || featureModal === 'mcp'
       }"
       @close="featureModal = null"
@@ -314,6 +324,7 @@
           :is-admin="user?.role === 'admin'"
           @shells-changed="loadAll"
         />
+        <PageSwitchDialog v-else-if="featureModal === 'pageSwitch'" :is-admin="user?.role === 'admin'" />
 
         <div v-else-if="featureModal === 'dataSource'" style="display:flex;flex-direction:column;gap:10px;">
           <div class="ds-grid">
@@ -414,6 +425,7 @@ import LiveScanDialog from './components/LiveScanDialog.vue';
 import LoginView from './components/LoginView.vue';
 import MainDesktopTab from './components/MainDesktopTab.vue';
 import McpManageView from './components/McpManageView.vue';
+import PageSwitchDialog from './components/PageSwitchDialog.vue';
 import PluginManageView from './components/PluginManageView.vue';
 import SettingsView from './components/SettingsView.vue';
 import ShareImportDialog from './components/ShareImportDialog.vue';
@@ -435,7 +447,7 @@ import {
   type WebPluginMeta
 } from './types';
 
-type FeatureModalKind = 'gen' | 'tunnels' | 'audit' | 'c2Profile' | 'settings' | 'plugins' | 'mcp' | 'dataSource' | 'shortcuts' | null;
+type FeatureModalKind = 'gen' | 'tunnels' | 'audit' | 'c2Profile' | 'settings' | 'plugins' | 'mcp' | 'pageSwitch' | 'dataSource' | 'shortcuts' | null;
 
 const user = ref<UserInfo | null>(null);
 const shells = ref<ShellSummary[]>([]);
@@ -585,6 +597,7 @@ const featureModalTitle = computed(() => {
     case 'settings': return '应用设置 (AppSetting) 与用户管理';
     case 'plugins': return '插件管理 (PluginManage)';
     case 'mcp': return 'MCP 服务与工具管理 (McpService)';
+    case 'pageSwitch': return '页面切换（登录页风格 / 自定义登录页）';
     case 'dataSource': return '数据源与连接池状态';
     case 'shortcuts': return '快捷键与快捷方式速查';
     default: return '';
@@ -600,6 +613,7 @@ const featureModalIcon = computed(() => {
     case 'settings': return 'settings';
     case 'plugins': return 'plugin';
     case 'mcp': return 'cmd';
+    case 'pageSwitch': return 'effects';
     case 'dataSource': return 'database';
     default: return 'info';
   }
@@ -820,6 +834,8 @@ async function menuAction(act: string) {
     openFeatureModal('plugins');
   } else if (act === 'mcpManage') {
     openFeatureModal('mcp');
+  } else if (act === 'pageSwitch') {
+    openFeatureModal('pageSwitch');
   } else if (act === 'auditLog') {
     openFeatureModal('audit');
   } else if (act === 'tunnels') {

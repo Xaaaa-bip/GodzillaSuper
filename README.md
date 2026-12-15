@@ -42,6 +42,7 @@
 | MCP 通用插件驱动 / 异步任务 | `plugin_invoke` 反射驱动任意插件，无需逐个封装；`mcp_task_start` → `poll` / `cancel` 把扫描与长耗时操作转为后台任务 |
 | MCP 内网横向 | 以已控 shell 为跳板：情报采集 → 目标侧扫描 → 口令喷洒 → 多协议（SMB / WinRM / SSH / MSSQL / Redis）横向执行 → 工具投递，流量不出网 |
 | Web UI（3.1.9.1 新） | `java -jar gsl5.jar web` 启动内嵌 Undertow HTTP + WebSocket 服务，Vue3 前端在浏览器操作：Shell 管理 / 终端 / 文件 / 数据库 / 插件 / 隧道 / WebShell 生成 / MCP 管理 / 审计；JWT 登录 + 失败锁定 |
+| 登录页风格切换 / 自定义登录页 | 内置 RuoYi 风格（默认）、JeecgBoot 风格、天融信 VPN 风格；登录后顶部菜单「页面切换」随时切换；支持上传 ZIP 静态登录页（index.html + css/js/图片）直接替换登录页 |
 | 土豆提权（potato_tool） | 11 种土豆合并入口：EfsPotato / DeadPotato / GodPotato / SigmaPotato / SharpEfsPotato / PrintSpoofer / JuicyPotatoNG / CoercedPotato / PetitPotam / BadPotato / SweetPotato；原生三种源码编译并内存注入，自动尝试 |
 | 进程内凭据（mimikatz） | 零 CreateProcess：GodPotato → SharpEfsPotato(EFSRPC) → Spooler(MS-RPRN 复刻) → PrintNotify → SweetPotato 令牌通道链；自动检测 RunAsPPL/Credential Guard，sekurlsa 被拒时自动回退 lsadump::sam/cache/secrets |
 | BOF / 反射 DLL | `BofLoader` 支持 x64/x86 COFF（IAT 槽、重定位、Beacon API 垫片，按需 include）；「反射 DLL」页支持原生 PE 手动映射（DllMain/导出）与 .NET Assembly.Load |
@@ -144,6 +145,9 @@ gsl/
   - **后端 API**：`/api/health`、`/api/auth/*`（login/logout/me/policy/unlock/password）、`/api/shells/*`（列表、增删改、测试、批量测试、命令执行、文件读写/上传/下载/执行、数据库、WebShell 生成、分享链接）、`/api/groups`、`/ws`（终端与事件推送）、隧道与审计接口
   - **插件驱动**：`WebPluginRegistry` 反射驱动桌面插件（ClassLoader / EvalCode / ExecuteAssembly / MemoryShell / PortScan / PostExploit / ShellcodeLoader / Zip 等）
   - **配置项**：`web.bind` / `port` / `jwt_secret` / `session_ttl_minutes` / `shell_idle_ttl_minutes` / `max_upload_mb` / `login_max_failures` / `login_window_seconds` / `login_lock_seconds` / `cors_origin` / `cookie_secure` / `trust_proxy` / `static_dir` / `users`，环境变量 `GSL5_WEB_*`
+- **登录页风格切换 + 自定义登录页**：默认登录页改为 RuoYi 风格（`LoginView` → `login/RuoYiLogin.vue`），另内置 JeecgBoot 风格与原版天融信 VPN 风格（`login/JeecgLogin.vue` / `login/TopSecLogin.vue`）；登录后顶部菜单新增 **页面切换**（`PageSwitchDialog`），可随时切换内置风格并立即查看当前生效项（下次退出登录 / 刷新登录页生效）
+  - **自定义登录页 ZIP**：上传 ZIP（`index.html` 可位于根目录或唯一子目录，可带 css/js/图片）→ 解压到运行目录 `web-pages/<名称>/` → 自动切换，通过 `/custom-page/<名称>/...` 以 iframe 方式嵌入登录页；HTML 响应自动注入 `/custom-login-bridge.js`，捕获表单提交 / `fetch` / XHR 的 login 请求并代理到 `/api/auth/login`，登录成功自动通知父页面进入主界面；页面也可调用 `window.GSL5.login(username, password)`；仅管理员可上传/删除，所有登录用户可切换
+  - 新增后端 `PageThemeService` + `PageThemeApi`（`GET /api/pages`、`POST /api/pages/login-style`、`/api/pages/custom/upload|switch|delete`），`/api/auth/policy` 返回 `loginStyle` / `customPage`；`X-Frame-Options` 调整为 `SAMEORIGIN` 以允许同源 iframe
 - **MCP**：新增 SSE/Streamable HTTP 传输选择（写 Claude / Codex 配置时可指定 `sse` 或 `http`）与禁用工具列表 `mcp.disabled.tools`；移除 Host 头白名单校验（公网 EIP / 域名直连不再报 403 `HOST_NOT_ALLOWED`）
 - **构建**：新增 `build.ps1` 一键构建（先 `npm run build` 生成前端到 `src/data/web`，再编译 Java 源码并覆盖打包到 `out/artifacts/gsl5_jar/gsl5.jar`；支持 `-SkipFrontend` / `-CompileOnly`）
 - **仓库迁移**：仓库与检查更新地址迁移至 `https://github.com/kali789123/GodzillaSuper`
@@ -291,7 +295,7 @@ gsl/
 
 ### 1. 运行模式
 - **GUI 模式（默认）**：图形化操作界面，启动时可选择数据源（见下表）。
-- **Web 无头模式**：`java -jar gsl5.jar web [port] [bindHost]`，内嵌 Undertow HTTP + WebSocket 服务，浏览器打开 Vue3 Web UI 操作全部功能。默认 `127.0.0.1:8088`；无显示环境可加 `-Dgsl5.headless.mode=web` 让默认入口自动进入 Web 模式。
+- **Web 无头模式**：`java -jar gsl5.jar web [port] [bindHost]`，内嵌 Undertow HTTP + WebSocket 服务，浏览器打开 Vue3 Web UI 操作全部功能。默认 `127.0.0.1:8088`；无显示环境可加 `-Dgsl5.headless.mode=web` 让默认入口自动进入 Web 模式。登录页支持多套风格（默认 RuoYi，可在顶部菜单「页面切换」切换 JeecgBoot / 天融信 VPN 或上传 ZIP 自定义登录页）。
 - **MCP 无头模式**：`java -jar gsl5.jar mcp [port] [bindHost]`，内置 HTTP/SSE 服务，供 **Claude Desktop / Claude Code / Codex** 等 AI 助手远程调用全部功能。默认 **绑定 `0.0.0.0:9123`（全网卡）**，可指定网卡 IP / `127.0.0.1`。
 
 ### 2. 数据源与团队协作

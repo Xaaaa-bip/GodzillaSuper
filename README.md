@@ -46,6 +46,10 @@
 |---|---|
 | ![Shell 工作台](docs/screenshots/webui-workspace.png) | ![新增 Shell 配置](docs/screenshots/webui-shell-form.png) |
 
+| AI 作战面板（AI Harness） |
+|---|
+| ![AI 作战面板（AI Harness）](docs/screenshots/webui-ai.png) |
+
 ---
 
 ## 总体说明
@@ -98,7 +102,7 @@
 - 界面自定义配色（12 个色项，取色器即改）+「界面效果」顶部一级菜单（dev）
 - PolicyProbe 插件：目标进程内探测 AppLocker / SRP / WDAC 策略（dev）
 - Web UI 无头模式：内嵌 Undertow Web 服务 + Vue3 前端（3.1.9.1）
-- 右侧 AI 作战面板（AI Harness）：通用右侧抽屉 + 18 个原生工具（含 Shell 添加/编辑/连通测试、文件删除、大文件分块上传/下载）+ 外接 MCP 客户端 + Skills + 会话持久化；命令/文件/自动化操作统一自动执行（dev）
+- 右侧 AI 作战面板（AI Harness）：通用右侧抽屉 + 18 个原生工具（含 Shell 添加/编辑/连通测试、文件删除、大文件分块上传/下载）+ 外接 MCP 客户端 + Skills + 会话持久化；命令/文件/自动化操作统一自动执行（3.1.9.2）
 
 **修复**：
 - PHP 混淆乱码、DisplayName 中文乱码（PHP/JSP/C# 连带修复，3.1.5）
@@ -162,7 +166,7 @@ gsl/
 
 ## 更新日志
 
-### dev（2026-12-16，右侧 AI 作战面板 / AI Harness）
+### 3.1.9.2（2026-12-16）
 
 - **通用右侧抽屉**：`useRightDrawer` + `RightDrawerHost` 统一管理多个面板（AI Harness / 外接 MCP / 模型设置 / Skill 管理），支持拖拽调整宽度、工作区联动（`workspaceActionBus`）；顶部菜单新增 **AI作战** 按钮，快捷键 `Alt+I` / `Ctrl+Shift+A`
 - **工作区发送到 AI**：终端选区/最近 30 行、命令窗口选中输出或最近 3 条命令、文件内容/选中片段/文件路径均可一键作为上下文发送到右侧 AI 面板
@@ -420,7 +424,8 @@ java -jar bin/gsl5.jar mcp 192.168.1.10:9123
 然后在 Claude / Codex 的 MCP 配置中添加（详见 [MCP 服务](#mcp-服务ai-操控)）。
 
 ### 4. 下载预编译 Release
-- **3.1.9.1（最新）**：Web UI 无头模式（内嵌 Undertow Web 服务 + Vue3 前端，浏览器操作全部功能）+ MCP 移除 Host 白名单 + `build.ps1` 一键构建；包含 3.1.8.2 全部提权/凭据/BOF 能力 — [Release](https://github.com/kali789123/GodzillaSuper/releases/tag/3.1.9.1) · [jar](https://github.com/kali789123/GodzillaSuper/releases/download/3.1.9.1/gsl5.jar)
+- **3.1.9.2（最新）**：右侧 AI 作战面板（AI Harness）+ 18 个原生工具（Shell 增删改/连通测试、文件删除、大文件分块上传/下载）+ 全部自动执行 + 外接 MCP / Skills / 会话持久化 — [Release](https://github.com/kali789123/GodzillaSuper/releases/tag/3.1.9.2) · [jar](https://github.com/kali789123/GodzillaSuper/releases/download/3.1.9.2/gsl5.jar)
+- **3.1.9.1**：Web UI 无头模式（内嵌 Undertow Web 服务 + Vue3 前端，浏览器操作全部功能）+ MCP 移除 Host 白名单 + `build.ps1` 一键构建；包含 3.1.8.2 全部提权/凭据/BOF 能力 — [Release](https://github.com/kali789123/GodzillaSuper/releases/tag/3.1.9.1) · [jar](https://github.com/kali789123/GodzillaSuper/releases/download/3.1.9.1/gsl5.jar)
 - **3.1.8.2**：potato_tool 全量土豆 + 进程内 mimikatz（通道链/LSA 保护回退）+ BOF 加载器（x64/x86）+ 反射 DLL 页 + MCP 大文件分块下载 + Java 内存凭据扫描；体积 87MB → 74MB（仅去掉重复 qqwry.ipdb，sqlite 平台原生库全部保留） — [Release](https://github.com/kali789123/GodzillaSuper/releases/tag/3.1.8.2) · [jar](https://github.com/kali789123/GodzillaSuper/releases/download/3.1.8.2/gsl5.jar)
 - **3.1.8.1**：内存马 `tomcat.jar` + PHP 超级终端/数据库编码修复 + 生成后缀 `.null` 修复 + 界面调优（移除 NodeJS 载荷） — [Release](https://github.com/kali789123/GodzillaSuper/releases/tag/3.1.8.1) · [jar](https://github.com/kali789123/GodzillaSuper/releases/download/3.1.8.1/gsl5.jar)
 - **3.1.8**：JDK 6–17 全兼容 + 达梦/人大金仓内置 + PHP 无 exec 命令执行 + C2 容器链（PNG/GIF/PDF）修复 + C# 载荷对抗升级 + 界面与快捷键改版 — [Release](https://github.com/kali789123/GodzillaSuper/releases/tag/3.1.8) · [jar](https://github.com/kali789123/GodzillaSuper/releases/download/3.1.8/gsl5.jar)

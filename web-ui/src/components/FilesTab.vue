@@ -126,6 +126,7 @@
             </select>
             <button type="button" class="sm primary" @click="saveInlineFile">保存</button>
             <button type="button" class="sm" @click="reloadInlineFile">刷新</button>
+            <button type="button" class="sm" title="将当前文件内容发送到右侧 AI作战" @click="sendFileSnippetToAi(inlineEditor.path, inlineEditor.content)">发送到 AI</button>
             <button type="button" class="sm" @click="openInNotepad(inlineEditor.path, inlineEditor.encoding)">多标签打开</button>
             <button type="button" class="sm" @click="viewMode = 'list'">返回</button>
           </div>
@@ -159,6 +160,7 @@
               </select>
               <button type="button" class="sm primary" @click="saveNotepadTab(activeNotepadTab)">保存</button>
               <button type="button" class="sm" @click="reloadNotepadTab(activeNotepadTab)">刷新</button>
+              <button type="button" class="sm" title="将当前标签页内容发送到右侧 AI作战" @click="sendFileSnippetToAi(activeNotepadTab.path, activeNotepadTab.content)">发送到 AI</button>
             </div>
             <div style="flex:1;min-height:0;">
               <MonacoCodeEditor v-model="activeNotepadTab.content" :language="guessLang(activeNotepadTab.path)" height="100%" @update:model-value="activeNotepadTab.dirty = true" />
@@ -207,6 +209,7 @@
       <template v-if="!ctx.item.isDirectory">
         <button type="button" class="ctx-item" @click="ctx.visible = false; openInlineEdit(ctx.item.path)">在当前窗口编辑文件</button>
         <button type="button" class="ctx-item" @click="ctx.visible = false; openInNotepad(ctx.item.path)">在编辑器编辑此文件 (Notepad)</button>
+        <button type="button" class="ctx-item" @click="ctx.visible = false; sendPathToAi(ctx.item.path)">发送文件路径到 AI</button>
         <button v-if="isImageFile(ctx.item.name)" type="button" class="ctx-item" @click="ctx.visible = false; openImagePreview(ctx.item)">在新窗口显示图片</button>
         <div class="menu-sep"></div>
       </template>
@@ -295,10 +298,43 @@ import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue';
 import { apiRequest } from '../api/client';
 import DesktopIcons from './DesktopIcons.vue';
 import MonacoCodeEditor from './MonacoCodeEditor.vue';
+import { useRightDrawer } from '../drawer/useRightDrawer';
 import { hasOpenModal, isEditableTarget, isElementVisible } from '../utils/shortcuts';
 import type { FileEntry } from '../types';
 
 const props = defineProps<{ shellId: string; encodings?: string[] }>();
+
+const rightDrawer = useRightDrawer();
+
+function sendFileSnippetToAi(filePath: string, content: string) {
+  const sel = window.getSelection?.()?.toString().trim() || '';
+  const body = sel || content || '';
+  const name = filePath.split(/[/\\]/).pop() || filePath;
+  rightDrawer.open('ai-harness', {
+    shellId: props.shellId,
+    snippet: {
+      shellId: props.shellId,
+      source: 'file',
+      label: sel ? `${name} 选中片段` : `文件: ${name}`,
+      path: filePath,
+      content: body
+    }
+  });
+}
+
+function sendPathToAi(filePath: string) {
+  const name = filePath.split(/[/\\]/).pop() || filePath;
+  rightDrawer.open('ai-harness', {
+    shellId: props.shellId,
+    snippet: {
+      shellId: props.shellId,
+      source: 'file',
+      label: `路径: ${name}`,
+      path: filePath,
+      content: `请检查目标路径: ${filePath}`
+    }
+  });
+}
 
 const rootRef = ref<HTMLElement | null>(null);
 

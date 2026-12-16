@@ -96,6 +96,9 @@
           <label class="inline-lbl">
             <input v-model="cmdAsync" type="checkbox" /> 异步后台任务
           </label>
+          <button type="button" class="sm" @click="sendCmdToAi" title="将选中输出或最近命令结果发送到右侧 AI作战">
+            发送到 AI
+          </button>
           <button type="button" class="sm" @click="clearCmdConsole">清屏 (cls)</button>
         </div>
 
@@ -167,7 +170,7 @@
 
       <!-- 7. SuperTerminal (超级终端 / RealCmd) -->
       <KeepAlive>
-        <TerminalTab v-if="activeTab === 'terminal'" :shell-id="shell.id" />
+        <TerminalTab v-if="activeTab === 'terminal'" ref="terminalTabRef" :shell-id="shell.id" />
       </KeepAlive>
 
       <!-- 8. PostExPluginHub (后渗透) -->
@@ -179,8 +182,15 @@
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, onMounted, ref, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { apiRequest } from '../api/client';
+import { useRightDrawer } from '../drawer/useRightDrawer';
+import {
+  activeWorkspaceShell,
+  onWorkspaceAction,
+  registerSelectionProvider,
+  syncShellSubState
+} from '../drawer/workspaceActionBus';
 import DesktopIcons from './DesktopIcons.vue';
 import DbTab from './DbTab.vue';
 import FilesTab from './FilesTab.vue';
@@ -243,6 +253,11 @@ let histIdx = -1;
 const cmdLogs = ref<Array<{ prompt: string; command: string; output: string; elapsedMs: number }>>([]);
 const cmdScrollRef = ref<HTMLElement | null>(null);
 const inlineCmdRef = ref<HTMLInputElement | null>(null);
+const terminalTabRef = ref<InstanceType<typeof TerminalTab> | null>(null);
+const rightDrawer = useRightDrawer();
+
+let stopActionSub: (() => void) | null = null;
+let stopCmdSelProvider: (() => void) | null = null;
 
 const currentUserPrefix = computed(() => {
   const u = String(basics.value.currentUser || '').trim();
@@ -258,7 +273,78 @@ function shortId(id: string): string {
   return id.length > 10 ? id.slice(0, 8) : id;
 }
 
-onMounted(initWorkspace);
+onMounted(() => {
+  initWorkspace();
+  syncShellSubState(props.shell.id, activeTab.value, currentDir.value, basics.value);
+  stopCmdSelProvider = registerSelectionProvider(`cmd:${props.shell.id}`, () => {
+    const sel = window.getSelection?.()?.toString().trim() || '';
+    if (sel) {
+      return {
+        shellId: props.shell.id,
+        source: 'cmd',
+        label: `命令输出选中 (${sel.length} 字符)`,
+        content: sel
+      };
+    }
+    const last = cmdLogs.value[cmdLogs.value.length - 1];
+    if (last && (last.command || last.output)) {
+      return {
+        shellId: props.shell.id,
+        source: 'cmd',
+        label: `最近命令: ${last.command.slice(0, 28)}`,
+        content: `$ ${last.command}\n${last.output || ''}`.trim()
+      };
+    }
+    return null;
+  });
+  stopActionSub = onWorkspaceAction(async (action) => {
+    if (action.type !== 'fill-terminal') return;
+    const isTarget = action.shellId
+      ? action.shellId === props.shell.id
+      : activeWorkspaceShell.value?.id === props.shell.id;
+    if (!isTarget) return;
+    if (activeTab.value === 'terminal' && terminalTabRef.value?.fillCommand(action.command)) {
+      return;
+    }
+    activeTab.value = 'cmd';
+    cmdInput.value = action.command;
+    await nextTick();
+    inlineCmdRef.value?.focus();
+    inlineCmdRef.value?.select();
+  });
+});
+
+onBeforeUnmount(() => {
+  stopActionSub?.();
+  stopCmdSelProvider?.();
+});
+
+watch([activeTab, currentDir, basics], () => {
+  syncShellSubState(props.shell.id, activeTab.value, currentDir.value, basics.value);
+});
+
+function sendCmdToAi() {
+  const sel = window.getSelection?.()?.toString().trim() || '';
+  let content = sel;
+  let label = sel ? `命令输出选中 (${sel.length} 字符)` : '';
+  if (!content) {
+    const recent = cmdLogs.value.slice(-3);
+    content = recent.map((item) => `${item.prompt} ${item.command}\n${item.output || ''}`).join('\n\n').trim();
+    label = recent.length > 0 ? `最近 ${recent.length} 条命令输出` : '当前命令窗口';
+  }
+  rightDrawer.open('ai-harness', {
+    shellId: props.shell.id,
+    snippet: content
+      ? {
+          shellId: props.shell.id,
+          source: 'cmd',
+          label,
+          content
+        }
+      : undefined
+  });
+}
+
 watch(() => props.shell.id, () => {
   cmdLogs.value = [];
   tabError.value = '';

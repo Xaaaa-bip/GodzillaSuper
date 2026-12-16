@@ -45,6 +45,7 @@ export const SHORTCUT_GROUPS: ShortcutGroup[] = [
       { keys: 'Alt + D', desc: '新建数据库 Shell (Oracle / SqlServer / JDBC)' },
       { keys: 'Alt + G', desc: '打开 WebShell 生成器 (GenerateShellLoder)' },
       { keys: 'Alt + M', desc: '打开 MCP 服务与工具管理' },
+      { keys: 'Alt + I / Ctrl + Shift + A', desc: '打开 / 关闭右侧 AI Harness 与外接 MCP 抽屉' },
       { keys: 'Alt + W', desc: '关闭当前 Shell 工作区标签页' },
       { keys: 'Alt + 1 ~ 9', desc: '在主界面与已打开的 Shell 标签页间快速切换' },
       { keys: '?', desc: '打开 / 关闭本快捷键速查弹窗' }

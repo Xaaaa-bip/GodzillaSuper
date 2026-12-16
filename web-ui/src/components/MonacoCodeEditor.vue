@@ -41,6 +41,7 @@ const containerRef = ref<HTMLElement | null>(null);
 let editor: monaco.editor.IStandaloneCodeEditor | null = null;
 let muteEmit = false;
 let observer: MutationObserver | null = null;
+let resizeObs: ResizeObserver | null = null;
 
 function resolveMonacoTheme(): string {
   const meta = document.querySelector('meta[name="color-scheme"]')?.getAttribute('content') || 'light dark';
@@ -56,7 +57,7 @@ onMounted(() => {
     language: props.language,
     readOnly: props.readOnly,
     theme: resolveMonacoTheme(),
-    automaticLayout: true,
+    automaticLayout: false,
     minimap: { enabled: false },
     fontSize: 12.5,
     fontFamily: "'JetBrains Mono', 'Cascadia Code', Consolas, monospace",
@@ -77,7 +78,17 @@ onMounted(() => {
     });
     observer.observe(metaEl, { attributes: true, attributeFilter: ['content'] });
   }
+  window.addEventListener('gsl5:drawer-resize', onDrawerResize);
+  resizeObs = new ResizeObserver(() => {
+    if (document.documentElement.dataset.drawerResizing === 'true') return;
+    editor?.layout();
+  });
+  resizeObs.observe(containerRef.value);
 });
+
+function onDrawerResize() {
+  editor?.layout();
+}
 
 watch(
   () => props.modelValue,
@@ -102,6 +113,8 @@ watch(
 );
 
 onBeforeUnmount(() => {
+  window.removeEventListener('gsl5:drawer-resize', onDrawerResize);
+  resizeObs?.disconnect();
   observer?.disconnect();
   editor?.dispose();
   editor = null;

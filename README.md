@@ -16,6 +16,7 @@
 - [更新日志](#更新日志)
 - [核心特性](#核心特性)
 - [快速开始](#快速开始)
+- [AI 作战面板（AI Harness）](#ai-作战面板ai-harness)
 - [使用指南](#使用指南)
 - [MCP 服务（AI 操控）](#mcp-服务ai-操控)
 - [配置文件](#配置文件)
@@ -59,6 +60,7 @@
 |------|------|
 | Web UI（3.1.9.1 新） | `java -jar gsl5.jar web` 启动内嵌 Undertow HTTP + WebSocket 服务，Vue3 前端浏览器操作全部功能：Shell 管理 / 终端 / 文件 / 数据库 / 插件 / 隧道 / WebShell 生成 / MCP 管理 / 审计；JWT 鉴权（改密吊销旧 token / 账号+IP 限速 / PBKDF2 60 万次） |
 | 多登录页切换 / 自定义登录页 | 内置 8 种登录页：RuoYi（默认）/ JeecgBoot / 天融信 VPN / 奇安信 网神运维 / 明御 APT 预警 / 绿盟 NF 防火墙 / 帆软 数据决策 / HoYoverse；顶部菜单「页面切换」可切换，管理员可上传 ZIP 自定义登录页（iframe sandbox 隔离 + 父页面代登录） |
+| 右侧 AI 作战面板（AI Harness） | 顶部「AI作战」按钮 / `Alt+I` 打开右侧抽屉：内置 LLM 智能体（OpenAI / Anthropic 兼容），**18 个原生工具**（Shell 增删改查/连通测试、命令执行、文件读写/删除/上传下载/大文件分块、数据库、插件、隧道）+ 外接 MCP 客户端 + Skills + 会话持久化；工具按需加载，全部自动执行无需确认；API Key 仅存本地 `profile/`，不入库 |
 | 多平台 WebShell 管理 | JSP / ASPX / PHP / ASP / ASP.NET Core：文件管理、命令执行、数据库操作、批量测试、导入导出 |
 | Shell 一键分享（CV 分享） | 选中 Shell 按 `Ctrl+C` 即复制 `gsl5://` 分享链接（URL / 密码 / 密钥 / 分组等 24 项配置全打包）；对方 `Ctrl+V` 或「目标 → 导入链接」一键导入，自动挂原分组 |
 | MCP 服务（AI 操控） | 内置 SSE + Streamable HTTP（`/mcp`）双端点，Claude Desktop / Claude Code / Codex 一键接入；Shell 管理、命令执行、文件操作、内网横向等 70+ 工具，Bearer Token 鉴权 |
@@ -96,6 +98,7 @@
 - 界面自定义配色（12 个色项，取色器即改）+「界面效果」顶部一级菜单（dev）
 - PolicyProbe 插件：目标进程内探测 AppLocker / SRP / WDAC 策略（dev）
 - Web UI 无头模式：内嵌 Undertow Web 服务 + Vue3 前端（3.1.9.1）
+- 右侧 AI 作战面板（AI Harness）：通用右侧抽屉 + 18 个原生工具（含 Shell 添加/编辑/连通测试、文件删除、大文件分块上传/下载）+ 外接 MCP 客户端 + Skills + 会话持久化；命令/文件/自动化操作统一自动执行（dev）
 
 **修复**：
 - PHP 混淆乱码、DisplayName 中文乱码（PHP/JSP/C# 连带修复，3.1.5）
@@ -145,8 +148,8 @@ gsl/
 | `src/shells/payloads/` | 各语言动态载荷源码（Java / C# / NetCore），生成 WebShell 时编译打包进载荷 |
 | `src/shells/cryptions/` | 流量加密器源码（JAVA_AES_BASE64 / CSHARP_AES_BASE64 / PHP_XOR / ASP_XOR / NETCORE_AES_BASE64 等） |
 | `src/shells/plugins/` | 插件工具（TH_TOOLS / Mimikatz / OaTools / Useradd / ShellAvscan / McpService 等）；按目标语言分子目录，`generic/` 为应用级（MCP 服务），`assets/` 为目标端模块源码 |
-| `src/core/web/` | Web 无头模式后端：`WebServerBootstrap`（Undertow 路由）、`WebConfig`、JWT 认证（`auth/`）、REST API（`api/`）、Shell 会话（`session/`）、隧道（`tunnel/`）、Web 插件驱动（`plugin/`） |
-| `web-ui/` | Web UI 前端（Vue3 + Vite + xterm + Monaco），`npm run build` 输出到 `src/data/web` 并打进 jar |
+| `src/core/web/` | Web 无头模式后端：`WebServerBootstrap`（Undertow 路由）、`WebConfig`、JWT 认证（`auth/`）、REST API（`api/`）、Shell 会话（`session/`）、隧道（`tunnel/`）、Web 插件驱动（`plugin/`）；`harness/` 为 AI Harness（ReAct 引擎、18 个原生工具、LLM 流式客户端、外接 MCP、Skills、会话存储） |
+| `web-ui/` | Web UI 前端（Vue3 + Vite + xterm + Monaco），`npm run build` 输出到 `src/data/web` 并打进 jar；`src/drawer/` 为右侧通用抽屉与 AI Harness / 外接 MCP / 模型设置 / Skill 管理面板 |
 | `src/shells/channel/` | 请求通道实现（HTTP 直连 / C2 Profile 通道） |
 | `src/util/` | 通用工具（HTTP 客户端、纯真 IP 库、工具函数） |
 | `src/data/` | 内置资源（`av.json` 杀软指纹、`qqwry.ipdb` IP 地理位置库） |
@@ -158,6 +161,21 @@ gsl/
 ---
 
 ## 更新日志
+
+### dev（2026-12-16，右侧 AI 作战面板 / AI Harness）
+
+- **通用右侧抽屉**：`useRightDrawer` + `RightDrawerHost` 统一管理多个面板（AI Harness / 外接 MCP / 模型设置 / Skill 管理），支持拖拽调整宽度、工作区联动（`workspaceActionBus`）；顶部菜单新增 **AI作战** 按钮，快捷键 `Alt+I` / `Ctrl+Shift+A`
+- **工作区发送到 AI**：终端选区/最近 30 行、命令窗口选中输出或最近 3 条命令、文件内容/选中片段/文件路径均可一键作为上下文发送到右侧 AI 面板
+- **AI Harness**：ReAct 工具调用循环 + SSE 流式输出（`llm.delta` / `tool.start` / `tool.end` / `tool.output` / `llm.stats`）；OpenAI / Anthropic 兼容供应商配置（内置 OpenAI、DeepSeek、OpenRouter、硅基流动、通义千问、智谱 GLM、Kimi、Gemini、Ollama 预设），支持测试连接与拉取模型列表；会话持久化到 `profile/harness-sessions/`，支持多会话、重命名、删除、中止运行；API Key 仅保存在本地 `profile/harness-config.json`（`.gitignore` 已忽略），接口只返回掩码
+- **18 个内置原生工具（进程内直接调用，无 MCP HTTP 往返）**：`shell_list` / `shell_add` / `shell_edit` / `shell_test` / `shell_basics` / `shell_exec` / `file_list` / `file_read` / `file_write` / `file_delete` / `file_download` / `file_upload` / `netstat_list` / `db_configs` / `db_query` / `plugin_list` / `plugin_exec` / `tunnel_list`
+  - `shell_add` / `shell_edit` 支持新增/修改 Shell 配置（分组、代理、超时、备注、C2 Profile 等），直连 JDBC 仅管理员可用并校验 JDBC URL；`shell_test` 做连通测试并返回目标基础信息
+  - `file_download` / `file_upload` 支持大文件自动分块（`bigFileDownload` / `bigFileUpload`，块大小沿用 Shell 设置或参数覆盖）；本机路径仅允许 `tmp` / `output` / `GodzillaCache` 目录；`file_delete` 删除远程文件/目录并拒绝根目录
+  - `db_query` 支持直连 JDBC（管理员）与 Payload 数据库
+- **全部自动执行（去掉人工确认）**：`evaluatePolicy` 对所有工具统一返回 `auto`，默认 Profile 允许读写与命令执行；外部 MCP 默认策略同样为 `auto`，面板仅保留兼容选项
+- **外接 MCP 客户端**：支持添加 SSE / Streamable HTTP MCP 服务器（自定义 Headers / Bearer Token），自动拉取工具、测试连通、刷新工具列表、按列表分组；工具以 `ext.<serverId>.<tool>` 统一暴露，可与原生工具混合调用
+- **工具按需加载（省 Token）**：`search_tools`（支持 `query` / `serverId` / `listName`，带 query 时默认 `autoLoadTop=1` 自动加载首推工具 Schema）→ `load_tools`（精确加载，单次最多 4 个，活跃 Schema 上限 6 个）；系统提示词只注入紧凑工具目录，避免一次性塞入全部工具 Schema
+- **Skill 技能库**：Markdown + YAML frontmatter（兼容 SKILL.md），存于 `profile/harness-skills/`，支持 always / manual 模式、启用/禁用、导入 Markdown；内置 4 个示例技能（环境巡检 / 端口排查 / Web 日志排查 / 数据库只读核查）
+- **后端接口**：`/api/harness/meta`、`/api/harness/llm-config`（测试 / 拉取模型）、`/api/harness/runs`（SSE + abort）、`/api/harness/mcp-clients/*`、`/api/harness/mcp-lists`、`/api/harness/tools`、`/api/harness/skills/*`、`/api/harness/sessions/*`
 
 ### 3.1.9.1（2026-12-15）
 
@@ -322,6 +340,7 @@ gsl/
 - **Web 无头模式（推荐 / 新）**：`java -jar gsl5.jar web [port] [bindHost]`，内嵌 Undertow HTTP + WebSocket 服务，浏览器打开 Vue3 Web UI 操作全部功能。默认 `127.0.0.1:8088`；无显示环境可加 `-Dgsl5.headless.mode=web` 让默认入口自动进入 Web 模式。内置 8 种登录页（RuoYi 默认 / JeecgBoot / 天融信 VPN / 奇安信 网神运维 / 明御 APT / 绿盟 NF / 帆软数据决策 / HoYoverse），顶部菜单「页面切换」可切换，管理员支持上传 ZIP 自定义登录页。
 - **GUI 模式（默认桌面）**：图形化操作界面，启动时可选择数据源（见下表）。
 - **MCP 无头模式**：`java -jar gsl5.jar mcp [port] [bindHost]`，内置 HTTP/SSE 服务，供 **Claude Desktop / Claude Code / Codex** 等 AI 助手远程调用全部功能。默认 **绑定 `0.0.0.0:9123`（全网卡）**，可指定网卡 IP / `127.0.0.1`。
+- **右侧 AI 作战面板（AI Harness）**：Web UI 顶部「AI作战」按钮或 `Alt+I` 打开右侧抽屉，配置任意 OpenAI / Anthropic 兼容模型即可在浏览器内通过 ReAct 工具循环直接操作 18 个原生工具或外接 MCP 工具；全部工具与自动化操作自动执行，无需人工确认。模型配置与 API Key 仅存本地 `profile/harness-config.json`（已 gitignore）
 
 ### 2. 数据源与团队协作
 启动时由 `StartupModeDialog` 选择数据源：
@@ -382,7 +401,7 @@ java -jar gsl5.jar web 9090               # 自定义端口
 java -jar gsl5.jar web 0.0.0.0:8088       # 绑定全网卡（建议置于 HTTPS 反代之后）
 java -jar gsl5.jar web 0.0.0.0:8088 127.0.0.1  # 端口 + 绑定地址（顺序不限）
 ```
-浏览器访问 `http://127.0.0.1:8088`，使用 `config.yaml` 中 `web.users`（或 `auth.users`）账号，或环境变量 `GSL5_WEB_ADMIN_USER` / `GSL5_WEB_ADMIN_PASS` 指定的账号登录。默认登录页为 RuoYi 风格，登录后顶部菜单「页面切换」可切换 8 种内置风格（含奇安信 / 明御 APT / 绿盟 NF / 帆软 / HoYoverse），管理员还可上传 ZIP 自定义登录页。
+浏览器访问 `http://127.0.0.1:8088`，使用 `config.yaml` 中 `web.users`（或 `auth.users`）账号，或环境变量 `GSL5_WEB_ADMIN_USER` / `GSL5_WEB_ADMIN_PASS` 指定的账号登录。默认登录页为 RuoYi 风格，登录后顶部菜单「页面切换」可切换 8 种内置风格（含奇安信 / 明御 APT / 绿盟 NF / 帆软 / HoYoverse），管理员还可上传 ZIP 自定义登录页。登录后点击右上角 **AI作战**（`Alt+I`）打开右侧 AI 抽屉，在设置中填入模型 Base URL 与 API Key 即可使用 AI 自动化操控（配置仅保存在本地 `profile/`）。
 
 ### 2. 启动 GUI
 ```bash
@@ -414,6 +433,52 @@ java -jar bin/gsl5.jar mcp 192.168.1.10:9123
 - **3.1.2**：命令回显修复 + JNI 自动加载 — [Release](https://github.com/kali789123/GodzillaSuper/releases/tag/3.1.2) · [jar](https://github.com/kali789123/GodzillaSuper/releases/download/3.1.2/gsl5.jar)
 - **3.1.1**：PHP 免杀 0KB 修复 — [Release](https://github.com/kali789123/GodzillaSuper/releases/tag/3.1.1) · [jar](https://github.com/kali789123/GodzillaSuper/releases/download/3.1.1/gsl5.jar)
 - **3.1.0**：NetCore + 全局 MCP — [Release](https://github.com/kali789123/GodzillaSuper/releases/tag/3.1.0) · [jar](https://github.com/kali789123/GodzillaSuper/releases/download/3.1.0/gsl5.jar)
+
+---
+
+## AI 作战面板（AI Harness）
+
+Web UI 右侧通用抽屉里集成的本地 AI 智能体：在浏览器内直接让 LLM 通过工具调用操作 GSL5（不依赖外部 Claude / Codex 客户端），也可统一管理外接 MCP 服务器。
+
+### 打开方式
+- 顶部菜单栏右侧 **AI作战** 按钮，或快捷键 `Alt+I` / `Ctrl+Shift+A`
+- 工作区一键发送到 AI：终端选中内容 / 最近 30 行输出、命令窗口选中输出 / 最近 3 条命令、文件内容 / 选中片段 / 文件路径
+
+### 模型配置
+- 支持 **OpenAI 协议** 与 **Anthropic 协议** 的兼容服务；面板内置预设：OpenAI、DeepSeek、OpenRouter、硅基流动、通义千问、智谱 GLM、Kimi、Gemini、Ollama 本地
+- 支持测试连接、拉取远程模型列表、设置 `maxTokens`
+- 配置与 API Key 保存在运行目录 `profile/harness-config.json`（`.gitignore` 已忽略，**不会提交到仓库**）；接口只返回掩码后的 Key
+
+### 内置原生工具（18 个，进程内直接调用）
+| 分类 | 工具 | 说明 |
+|------|------|------|
+| Shell | `shell_list` / `shell_add` / `shell_edit` / `shell_test` / `shell_basics` / `shell_exec` | 列表、新增/编辑配置（URL、密码/密钥、Payload、加密器、编码、Headers、代理、超时、分组、C2 Profile 等）、连通测试、基础信息、命令执行；直连 JDBC 仅管理员可用 |
+| 文件 | `file_list` / `file_read` / `file_write` / `file_delete` / `file_download` / `file_upload` | 列目录、在线读取（≤2MB）、写入/覆盖、删除文件或目录（拒绝根目录）、下载到本机 `tmp/output/GodzillaCache`、从本机或 Base64/文本上传；大文件自动分块（`bigFileDownload` / `bigFileUpload`）；本机路径仅允许 `tmp` / `output` / `GodzillaCache` |
+| 网络 | `netstat_list` | 解析 `/proc/net`，兼容 Windows `netstat -an` |
+| 数据库 | `db_configs` / `db_query` | 列出已保存数据库配置、执行查询/更新（支持直连 JDBC，管理员） |
+| 插件/隧道 | `plugin_list` / `plugin_exec` / `tunnel_list` | 列出并执行 Web 插件工具、查看隧道列表 |
+
+> 提交与执行策略：全部工具与自动化操作统一 **自动执行**（移除人工确认门禁），默认 Profile 允许读写与命令执行。
+
+### 工具按需加载（省 Token）
+为避免一次性把所有工具 Schema 注入上下文，采用两阶段发现：
+1. `search_tools(query, serverId, listName, limit, offset, autoLoadTop)`：按名称/描述检索；带 `query` 时默认 `autoLoadTop=1` 自动加载最匹配工具 Schema，下一轮可直接调用
+2. `load_tools(tools=[...])`：按精确工具名加载 Schema，单次最多 4 个，活跃上限 6 个
+
+### 外接 MCP 客户端
+- 支持 **SSE** 与 **Streamable HTTP** 两种传输，可配置自定义 Headers / Bearer Token
+- 自动拉取工具列表，支持测试连通、刷新、启用/禁用、按「列表」分组
+- 工具以 `ext.<serverId>.<tool>` 命名与原生工具一起参与检索和调用
+- 外接 MCP 凭据仅保存在本地 `profile/harness-config.json`
+
+### Skills 与会话
+- Skills：Markdown + YAML frontmatter（兼容 SKILL.md），存于 `profile/harness-skills/`；支持 `always`（每次自动注入）与 `manual` 模式、启用/禁用、导入 Markdown；内置 4 个示例技能
+- 会话：自动保存到 `profile/harness-sessions/<id>.json`，支持多会话切换、重命名/删除、中止运行；SSE 实时推送思考过程、工具调用与 Token 统计
+
+### 后端接口
+- `GET /api/harness/meta`、`PUT /api/harness/llm-config`、`POST /api/harness/llm-config/test`、`POST /api/harness/llm-config/models`
+- `POST /api/harness/runs`（SSE 输出）、`POST /api/harness/runs/{runId}/abort`
+- `/api/harness/mcp-clients*`、`/api/harness/mcp-lists`、`/api/harness/tools`、`/api/harness/skills*`、`/api/harness/sessions*`
 
 ---
 

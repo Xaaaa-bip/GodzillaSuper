@@ -15,6 +15,8 @@ import core.web.api.TerminalWsHandler;
 import core.web.api.TunnelApi;
 import core.web.auth.AuthMiddleware;
 import core.web.auth.AuthService;
+import core.web.harness.HarnessApi;
+import core.web.harness.HarnessEngine;
 import core.web.plugin.WebPluginRegistry;
 import core.web.session.AsyncTaskManager;
 import core.web.session.ShellSessionManager;
@@ -76,6 +78,8 @@ public final class WebServerBootstrap {
             McpApi mcpApi = new McpApi();
             AuditSettingsApi auditSettingsApi = new AuditSettingsApi(authService, taskManager, sessionManager);
             TerminalWsHandler terminalWs = new TerminalWsHandler(sessionManager);
+            HarnessEngine harnessEngine = new HarnessEngine(sessionManager, pluginRegistry, tunnelManager);
+            HarnessApi harnessApi = new HarnessApi(harnessEngine);
 
             RoutingHandler router = Handlers.routing();
             router.get("/api/health", ex -> {
@@ -198,6 +202,37 @@ public final class WebServerBootstrap {
             router.get("/api/tasks/{id}", wrap(auditSettingsApi::getTask));
             router.post("/api/tasks/{id}/cancel", wrap(auditSettingsApi::cancelTask));
 
+            // Mini AI Agent Harness & External MCP Clients
+            router.get("/api/harness/meta", wrap(harnessApi::getMeta));
+            router.put("/api/harness/llm-config", wrap(harnessApi::updateLlmConfig));
+            router.post("/api/harness/llm-config/test", wrap(harnessApi::testLlmConfig));
+            router.post("/api/harness/llm-config/models", wrap(harnessApi::fetchRemoteModels));
+            router.post("/api/harness/runs", wrap(harnessApi::startRun));
+            router.post("/api/harness/runs/{runId}/confirm", wrap(harnessApi::confirmTool));
+            router.post("/api/harness/runs/{runId}/abort", wrap(harnessApi::abortRun));
+            router.get("/api/harness/mcp-clients", wrap(harnessApi::listMcpClients));
+            router.post("/api/harness/mcp-clients", wrap(harnessApi::createMcpClient));
+            router.post("/api/harness/mcp-clients/import", wrap(harnessApi::importMcpClients));
+            router.post("/api/harness/mcp-clients/batch-toggle", wrap(harnessApi::batchToggleMcpClients));
+            router.get("/api/harness/mcp-lists", wrap(harnessApi::listMcpLists));
+            router.post("/api/harness/mcp-lists", wrap(harnessApi::createMcpList));
+            router.delete("/api/harness/mcp-lists", wrap(harnessApi::deleteMcpList));
+            router.put("/api/harness/mcp-clients", wrap(harnessApi::updateMcpClient));
+            router.put("/api/harness/mcp-clients/{id}", wrap(harnessApi::updateMcpClient));
+            router.delete("/api/harness/mcp-clients/{id}", wrap(harnessApi::deleteMcpClient));
+            router.post("/api/harness/mcp-clients/{id}/test", wrap(harnessApi::testMcpClient));
+            router.post("/api/harness/mcp-clients/{id}/refresh", wrap(harnessApi::refreshMcpClient));
+            router.get("/api/harness/tools", wrap(harnessApi::listUnifiedTools));
+            router.put("/api/harness/tools/native", wrap(harnessApi::updateNativeTools));
+            router.get("/api/harness/skills", wrap(harnessApi::listSkills));
+            router.post("/api/harness/skills", wrap(harnessApi::createSkill));
+            router.put("/api/harness/skills/{id}", wrap(harnessApi::updateSkill));
+            router.delete("/api/harness/skills/{id}", wrap(harnessApi::deleteSkill));
+            router.get("/api/harness/sessions", wrap(harnessApi::listSessions));
+            router.get("/api/harness/sessions/{id}", wrap(harnessApi::getSession));
+            router.put("/api/harness/sessions/{id}", wrap(harnessApi::saveSession));
+            router.delete("/api/harness/sessions/{id}", wrap(harnessApi::deleteSession));
+
             // Login page styles & custom page packages
             router.get("/api/pages", wrap(pageThemeApi::list));
             router.post("/api/pages/login-style", wrap(pageThemeApi::setLoginStyle));
@@ -224,6 +259,8 @@ public final class WebServerBootstrap {
             server.start();
 
             Runtime.getRuntime().addShutdownHook(new Thread(() -> {
+                try { harnessApi.shutdown(); } catch (Throwable ignored) {}
+                try { harnessEngine.shutdown(); } catch (Throwable ignored) {}
                 try { shells.plugins.generic.McpService.stopServer(false); } catch (Throwable ignored) {}
                 try { tunnelManager.shutdown(); } catch (Throwable ignored) {}
                 try { sessionManager.shutdown(); } catch (Throwable ignored) {}

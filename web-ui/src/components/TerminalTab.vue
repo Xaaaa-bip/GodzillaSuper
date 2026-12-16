@@ -41,6 +41,14 @@
       <button v-if="!connected" type="button" class="primary sm" @click="connect">连接终端</button>
       <button v-else type="button" class="danger sm" @click="disconnect">断开连接</button>
       <button type="button" class="sm" @click="clearTerm">清屏</button>
+      <button
+        type="button"
+        class="sm"
+        title="将终端选区（或近期缓冲输出）发送到右侧 AI作战作为上下文"
+        @click="sendSelectionToAi"
+      >
+        发送到 AI
+      </button>
       <span class="badge" :class="connected ? 'ok' : ''">{{ statusText }}</span>
     </div>
     <div ref="termEl" class="xterm-box" @click="focusTerm" />
@@ -53,10 +61,15 @@ import { Terminal } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
 import '@xterm/xterm/css/xterm.css';
 import { buildWsUrl } from '../api/client';
+import { useRightDrawer } from '../drawer/useRightDrawer';
+import { registerSelectionProvider } from '../drawer/workspaceActionBus';
 
 const props = defineProps<{
   shellId: string;
 }>();
+
+const rightDrawer = useRightDrawer();
+let stopSelProvider: (() => void) | null = null;
 
 const termEl = ref<HTMLElement | null>(null);
 const mode = ref<'raw' | 'pty' | 'winshellhost' | 'winpty' | 'linpty'>('raw');
@@ -95,12 +108,77 @@ onMounted(() => {
     term.open(termEl.value);
     fit.fit();
     resizeObs = new ResizeObserver(() => {
+      if (document.documentElement.dataset.drawerResizing === 'true') return;
       try { fit?.fit(); } catch {}
     });
     resizeObs.observe(termEl.value);
   }
   term.onData(handleTermData);
+  window.addEventListener('gsl5:drawer-resize', onDrawerResize);
+  stopSelProvider = registerSelectionProvider(`terminal:${props.shellId}`, () => {
+    const sel = term?.getSelection()?.trim() || '';
+    if (!sel) return null;
+    return {
+      shellId: props.shellId,
+      source: 'terminal',
+      label: `终端选中 (${sel.split('\n').length} 行)`,
+      content: sel
+    };
+  });
 });
+
+function onDrawerResize() {
+  try { fit?.fit(); } catch {}
+  if (connected.value && ws && ws.readyState === WebSocket.OPEN && term) {
+    ws.send(JSON.stringify({ type: 'resize', cols: term.cols, rows: term.rows }));
+  }
+}
+
+function readRecentTerminalLines(limit = 30): string {
+  if (!term) return '';
+  const buf = term.buffer.active;
+  const lines: string[] = [];
+  const start = Math.max(0, buf.length - limit);
+  for (let i = start; i < buf.length; i++) {
+    const line = buf.getLine(i)?.translateToString(true);
+    if (line !== undefined) lines.push(line);
+  }
+  return lines.join('\n').trim();
+}
+
+function sendSelectionToAi() {
+  const sel = term?.getSelection()?.trim() || '';
+  const content = sel || readRecentTerminalLines(30);
+  const label = sel ? `终端选中 (${sel.split('\n').length} 行)` : '终端最近输出 (30行)';
+  rightDrawer.open('ai-harness', {
+    shellId: props.shellId,
+    snippet: content
+      ? {
+          shellId: props.shellId,
+          source: 'terminal',
+          label,
+          content
+        }
+      : undefined
+  });
+}
+
+function fillCommand(command: string): boolean {
+  const clean = (command || '').replace(/[\r\n]+/g, ' ').trim();
+  if (!clean || !connected.value || !term) return false;
+  if (localLineMode.value) {
+    eraseCharsFromTerm(visualWidth(lineBuf));
+    lineBuf = clean;
+    term.write(clean);
+  } else {
+    // Write command characters without trailing Enter so it is NEVER auto-executed
+    sendRawToWs(clean);
+  }
+  term.focus();
+  return true;
+}
+
+defineExpose({ fillCommand });
 
 watch(mode, (m) => {
   localLineMode.value = m === 'raw';
@@ -301,6 +379,8 @@ function clearTerm() {
 }
 
 onBeforeUnmount(() => {
+  window.removeEventListener('gsl5:drawer-resize', onDrawerResize);
+  stopSelProvider?.();
   disconnect();
   resizeObs?.disconnect();
   term?.dispose();

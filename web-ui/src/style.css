@@ -438,3 +438,9 @@ table.data-table tbody tr.selected td {
     grid-template-columns: 1fr;
   }
 }
+
+html[data-drawer-resizing="true"],
+html[data-drawer-resizing="true"] * {
+  transition: none !important;
+  user-select: none !important;
+}

@@ -184,6 +184,25 @@
       </div>
 
       <div class="menubar-right">
+        <button
+          type="button"
+          class="sm drawer-toggle-btn"
+          :class="{
+            active: rightDrawer.isOpen.value,
+            attention: drawerActivity.awaitingConfirm
+          }"
+          title="打开 / 关闭右侧 AI作战面板 (Alt+I / Ctrl+Shift+A)"
+          @click="rightDrawer.toggle()"
+        >
+          <span
+            class="drawer-status-dot"
+            :class="{
+              running: drawerActivity.running,
+              confirm: drawerActivity.awaitingConfirm
+            }"
+          />
+          <span>AI作战</span>
+        </button>
         <span class="badge mono">{{ user.username }} ({{ user.role }})</span>
         <button type="button" class="sm" @click="logout">退出登录</button>
       </div>
@@ -226,44 +245,48 @@
       </div>
     </div>
 
-    <!-- Main Center Stage -->
-    <main class="desktop-stage">
-      <MainDesktopTab
-        v-show="activeTabKey === 'main'"
-        :shells="shells"
-        :groups="groups"
-        :selected-group="selectedGroup"
-        :selected-ids="selectedIds"
-        :logs="logs"
-        :aurora-enabled="uiEffects.auroraEnabled"
-        @update:selected-group="(g) => { selectedGroup = g; loadShells(); }"
-        @update:selected-ids="(ids) => { selectedIds = ids; }"
-        @open-shell="openShellTab"
-        @edit-shell="openEditShell"
-        @delete-shells="deleteShells"
-        @share-links="openShareLinks"
-        @refresh="loadAll"
-        @add-group="addGroup"
-        @rename-group="renameGroup"
-        @delete-group="deleteGroup"
-        @clear-logs="logs = []"
-        @log="pushLog"
-        @filter-info="(i) => { filterStatus = i; }"
-        @quick-action="onQuickAction"
-      />
+    <!-- Main Center Stage + Generic Right Drawer Host -->
+    <div class="stage-shell">
+      <main class="desktop-stage">
+        <MainDesktopTab
+          v-show="activeTabKey === 'main'"
+          :shells="shells"
+          :groups="groups"
+          :selected-group="selectedGroup"
+          :selected-ids="selectedIds"
+          :logs="logs"
+          :aurora-enabled="uiEffects.auroraEnabled"
+          @update:selected-group="(g) => { selectedGroup = g; loadShells(); }"
+          @update:selected-ids="(ids) => { selectedIds = ids; }"
+          @open-shell="openShellTab"
+          @edit-shell="openEditShell"
+          @delete-shells="deleteShells"
+          @share-links="openShareLinks"
+          @refresh="loadAll"
+          @add-group="addGroup"
+          @rename-group="renameGroup"
+          @delete-group="deleteGroup"
+          @clear-logs="logs = []"
+          @log="pushLog"
+          @filter-info="(i) => { filterStatus = i; }"
+          @quick-action="onQuickAction"
+        />
 
-      <ShellWorkspace
-        v-for="tab in openShellTabs"
-        :key="tab.id"
-        v-show="activeTabKey === tab.id"
-        :shell="tab"
-        :encodings="capabilities.encodings"
-        @refresh="loadShells"
-        @edit="openEditShell"
-        @delete="(id) => deleteShells([id])"
-        @log="pushLog"
-      />
-    </main>
+        <ShellWorkspace
+          v-for="tab in openShellTabs"
+          :key="tab.id"
+          v-show="activeTabKey === tab.id"
+          :shell="tab"
+          :encodings="capabilities.encodings"
+          @refresh="loadShells"
+          @edit="openEditShell"
+          @delete="(id) => deleteShells([id])"
+          @log="pushLog"
+        />
+      </main>
+
+      <RightDrawerHost />
+    </div>
 
     <!-- Bottom Status Bar matching MainActivity.statusAuroraPanel -->
     <footer class="statusbar aurora-status" :class="{ 'aurora-on': uiEffects.auroraEnabled }">
@@ -416,8 +439,12 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, reactive, ref } from 'vue';
+import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue';
 import { apiRequest, buildWsUrl, setUnauthorizedHandler } from './api/client';
+import RightDrawerHost from './drawer/RightDrawerHost.vue';
+import { registerDefaultDrawerPanels } from './drawer/registerDefaultPanels';
+import { useRightDrawer } from './drawer/useRightDrawer';
+import { drawerActivity, syncAppWorkspaceState } from './drawer/workspaceActionBus';
 import AuditTasksView from './components/AuditTasksView.vue';
 import C2ProfileManageView from './components/C2ProfileManageView.vue';
 import DesktopIcons from './components/DesktopIcons.vue';
@@ -450,6 +477,8 @@ import {
 type FeatureModalKind = 'gen' | 'tunnels' | 'audit' | 'c2Profile' | 'settings' | 'plugins' | 'mcp' | 'pageSwitch' | 'dataSource' | 'shortcuts' | null;
 
 const user = ref<UserInfo | null>(null);
+registerDefaultDrawerPanels();
+const rightDrawer = useRightDrawer();
 const shells = ref<ShellSummary[]>([]);
 const groups = ref<string[]>(['/']);
 const selectedGroup = ref('/');
@@ -678,8 +707,27 @@ onUnmounted(() => {
   disconnectWs();
 });
 
+watch(
+  [activeTabKey, shells],
+  () => {
+    syncAppWorkspaceState(activeTabKey.value, shells.value);
+  },
+  { immediate: true, deep: false }
+);
+
 function onGlobalShortcut(e: KeyboardEvent) {
   if (!user.value) return;
+  const keyLow = e.key.toLowerCase();
+  // Drawer toggle shortcut (Alt+I or Ctrl+Shift+A) works globally without stealing plain keys in Terminal/Monaco
+  if (
+    !hasOpenModal() &&
+    ((e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && keyLow === 'i') ||
+      (e.ctrlKey && e.shiftKey && !e.altKey && !e.metaKey && keyLow === 'a'))
+  ) {
+    e.preventDefault();
+    rightDrawer.toggle();
+    return;
+  }
   if (e.key === 'Escape' && openMenu.value) {
     closeMenus();
     return;
@@ -1333,11 +1381,52 @@ function disconnectWs() {
   color: var(--danger);
 }
 
+.stage-shell {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  position: relative;
+  overflow: hidden;
+}
+
 .desktop-stage {
   flex: 1;
+  min-width: 0;
   min-height: 0;
   overflow: hidden;
   position: relative;
+}
+
+.drawer-toggle-btn {
+  gap: 5px;
+  font-weight: 600;
+}
+
+.drawer-toggle-btn.active {
+  border-color: var(--accent);
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.drawer-toggle-btn.attention {
+  border-color: var(--warn);
+  color: var(--warn);
+  background: color-mix(in srgb, var(--warn) 14%, transparent);
+}
+
+.drawer-status-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--text-muted);
+}
+
+.drawer-status-dot.running {
+  background: var(--accent);
+}
+
+.drawer-status-dot.confirm {
+  background: var(--warn);
 }
 
 /* Bottom Aurora Status Bar matching statusAuroraPanel */

@@ -197,7 +197,7 @@ gsl/
 - **安全加固（Web / 认证）**：JWT 增加密码版本 `pv`（修改密码立即吊销旧 token）、PBKDF2 12000→600000 次并在登录时自动升级旧 hash、密码最小 8 位、登录失败按账号+IP 双维度限速、未知用户登录时间对齐防枚举；shellId 前后空白绕过 DirectJDBC 管理员校验已修复（规范 shellId 校验）；DirectJDBC SQLite 禁止 `ATTACH/DETACH/PRAGMA/VACUUM/load_extension` 与多语句执行；异步任务与 WebSocket 事件按 owner/admin 隔离且不再广播任务结果；隧道非回环监听需管理员权限且按属主管理；`ShellSession` 类注入缓存改用 SHA-256 版本 key；`ClassLoader` 禁止保留类名；审计日志仅管理员可读且参数脱敏增强；`/api/settings` 不再返回 TLS 私钥/证书；`MemoryShell`/`ZipCompress`/`ShellcodeLoader` 参数与超时校验
 - **MCP**：新增 SSE/Streamable HTTP 传输选择（写 Claude / Codex 配置时可指定 `sse` 或 `http`）与禁用工具列表 `mcp.disabled.tools`；移除 Host 头白名单校验（公网 EIP / 域名直连不再报 403 `HOST_NOT_ALLOWED`）
 - **构建**：新增 `build.ps1` 一键构建（先 `npm run build` 生成前端到 `src/data/web`，再编译 Java 源码并覆盖打包到 `out/artifacts/gsl5_jar/gsl5.jar`；支持 `-SkipFrontend` / `-CompileOnly`）
-- **仓库迁移**：仓库与检查更新地址迁移至 `https://github.com/kali789123/GodzillaSuper`
+- **仓库迁移**：仓库与检查更新地址（`Xaaaa-bip/GodzillaSuper`）
 - 其余能力与 3.1.8.2 一致（potato_tool 11 种土豆 / 进程内 mimikatz + LSA 保护回退 / BOF / 反射 DLL / MemCredScan / MCP 分块下载）
 
 ### 3.1.8.2（2026-12-03）
@@ -424,20 +424,20 @@ java -jar bin/gsl5.jar mcp 192.168.1.10:9123
 然后在 Claude / Codex 的 MCP 配置中添加（详见 [MCP 服务](#mcp-服务ai-操控)）。
 
 ### 4. 下载预编译 Release
-- **3.1.9.2（最新）**：右侧 AI 作战面板（AI Harness）+ 18 个原生工具（Shell 增删改/连通测试、文件删除、大文件分块上传/下载）+ 全部自动执行 + 外接 MCP / Skills / 会话持久化 — [Release](https://github.com/kali789123/GodzillaSuper/releases/tag/3.1.9.2) · [jar](https://github.com/kali789123/GodzillaSuper/releases/download/3.1.9.2/gsl5.jar)
-- **3.1.9.1**：Web UI 无头模式（内嵌 Undertow Web 服务 + Vue3 前端，浏览器操作全部功能）+ MCP 移除 Host 白名单 + `build.ps1` 一键构建；包含 3.1.8.2 全部提权/凭据/BOF 能力 — [Release](https://github.com/kali789123/GodzillaSuper/releases/tag/3.1.9.1) · [jar](https://github.com/kali789123/GodzillaSuper/releases/download/3.1.9.1/gsl5.jar)
-- **3.1.8.2**：potato_tool 全量土豆 + 进程内 mimikatz（通道链/LSA 保护回退）+ BOF 加载器（x64/x86）+ 反射 DLL 页 + MCP 大文件分块下载 + Java 内存凭据扫描；体积 87MB → 74MB（仅去掉重复 qqwry.ipdb，sqlite 平台原生库全部保留） — [Release](https://github.com/kali789123/GodzillaSuper/releases/tag/3.1.8.2) · [jar](https://github.com/kali789123/GodzillaSuper/releases/download/3.1.8.2/gsl5.jar)
-- **3.1.8.1**：内存马 `tomcat.jar` + PHP 超级终端/数据库编码修复 + 生成后缀 `.null` 修复 + 界面调优（移除 NodeJS 载荷） — [Release](https://github.com/kali789123/GodzillaSuper/releases/tag/3.1.8.1) · [jar](https://github.com/kali789123/GodzillaSuper/releases/download/3.1.8.1/gsl5.jar)
-- **3.1.8**：JDK 6–17 全兼容 + 达梦/人大金仓内置 + PHP 无 exec 命令执行 + C2 容器链（PNG/GIF/PDF）修复 + C# 载荷对抗升级 + 界面与快捷键改版 — [Release](https://github.com/kali789123/GodzillaSuper/releases/tag/3.1.8) · [jar](https://github.com/kali789123/GodzillaSuper/releases/download/3.1.8/gsl5.jar)
-- **3.1.7.1**：生成窗口免弹窗 + 综合插件乱码修复 + 文件管理执行/防连点 + MCP 数据库工具 — [Release](https://github.com/kali789123/GodzillaSuper/releases/tag/3.1.7.1) · [jar](https://github.com/kali789123/GodzillaSuper/releases/download/3.1.7.1/gsl5.jar)
-- **3.1.7**：C2 流量伪装容器链（PNG/PDF/GIF）+ MCP 免弹窗修复 + 报错弹窗布局修复 — [Release](https://github.com/kali789123/GodzillaSuper/releases/tag/3.1.7) · [jar](https://github.com/kali789123/GodzillaSuper/releases/download/3.1.7/gsl5.jar)
-- **3.1.6**：口字修复 + 超级混淆解析错误修复 + MCP 生成免弹窗（obfuscation 6 变体）+ 移除 RASP — [Release](https://github.com/kali789123/GodzillaSuper/releases/tag/3.1.6) · [jar](https://github.com/kali789123/GodzillaSuper/releases/download/3.1.6/gsl5.jar)
-- **3.1.5**：PHP 混淆乱码修复 + MCP 插件工具（`@McpTool` 10 个工具，全部内存加载）+ shell_info 补全— [Release](https://github.com/kali789123/GodzillaSuper/releases/tag/3.1.5) · [jar](https://github.com/kali789123/GodzillaSuper/releases/download/3.1.5/gsl5.jar)
-- **3.1.4**：检查更新 + 菜单优化 — [Release](https://github.com/kali789123/GodzillaSuper/releases/tag/3.1.4) · [jar](https://github.com/kali789123/GodzillaSuper/releases/download/3.1.4/gsl5.jar)
-- **3.1.3**：MCP Token 鉴权 + CLI 自动写配置 + Linux headless 修复 — [Release](https://github.com/kali789123/GodzillaSuper/releases/tag/3.1.3) · [jar](https://github.com/kali789123/GodzillaSuper/releases/download/3.1.3/gsl5.jar)
-- **3.1.2**：命令回显修复 + JNI 自动加载 — [Release](https://github.com/kali789123/GodzillaSuper/releases/tag/3.1.2) · [jar](https://github.com/kali789123/GodzillaSuper/releases/download/3.1.2/gsl5.jar)
-- **3.1.1**：PHP 免杀 0KB 修复 — [Release](https://github.com/kali789123/GodzillaSuper/releases/tag/3.1.1) · [jar](https://github.com/kali789123/GodzillaSuper/releases/download/3.1.1/gsl5.jar)
-- **3.1.0**：NetCore + 全局 MCP — [Release](https://github.com/kali789123/GodzillaSuper/releases/tag/3.1.0) · [jar](https://github.com/kali789123/GodzillaSuper/releases/download/3.1.0/gsl5.jar)
+- **3.1.9.2（最新）**：右侧 AI 作战面板（AI Harness）+ 18 个原生工具（Shell 增删改/连通测试、文件删除、大文件分块上传/下载）+ 全部自动执行 + 外接 MCP / Skills / 会话持久化 — [Release](https://github.com/Xaaaa-bip/GodzillaSuper/releases/tag/3.1.9.2) · [jar](https://github.com/Xaaaa-bip/GodzillaSuper/releases/download/3.1.9.2/gsl5.jar)
+- **3.1.9.1**：Web UI 无头模式（内嵌 Undertow Web 服务 + Vue3 前端，浏览器操作全部功能）+ MCP 移除 Host 白名单 + `build.ps1` 一键构建；包含 3.1.8.2 全部提权/凭据/BOF 能力 — [Release](https://github.com/Xaaaa-bip/GodzillaSuper/releases/tag/3.1.9.1) · [jar](https://github.com/Xaaaa-bip/GodzillaSuper/releases/download/3.1.9.1/gsl5.jar)
+- **3.1.8.2**：potato_tool 全量土豆 + 进程内 mimikatz（通道链/LSA 保护回退）+ BOF 加载器（x64/x86）+ 反射 DLL 页 + MCP 大文件分块下载 + Java 内存凭据扫描；体积 87MB → 74MB（仅去掉重复 qqwry.ipdb，sqlite 平台原生库全部保留） — [Release](https://github.com/Xaaaa-bip/GodzillaSuper/releases/tag/3.1.8.2) · [jar](https://github.com/Xaaaa-bip/GodzillaSuper/releases/download/3.1.8.2/gsl5.jar)
+- **3.1.8.1**：内存马 `tomcat.jar` + PHP 超级终端/数据库编码修复 + 生成后缀 `.null` 修复 + 界面调优（移除 NodeJS 载荷） — [Release](https://github.com/Xaaaa-bip/GodzillaSuper/releases/tag/3.1.8.1) · [jar](https://github.com/Xaaaa-bip/GodzillaSuper/releases/download/3.1.8.1/gsl5.jar)
+- **3.1.8**：JDK 6–17 全兼容 + 达梦/人大金仓内置 + PHP 无 exec 命令执行 + C2 容器链（PNG/GIF/PDF）修复 + C# 载荷对抗升级 + 界面与快捷键改版 — [Release](https://github.com/Xaaaa-bip/GodzillaSuper/releases/tag/3.1.8) · [jar](https://github.com/Xaaaa-bip/GodzillaSuper/releases/download/3.1.8/gsl5.jar)
+- **3.1.7.1**：生成窗口免弹窗 + 综合插件乱码修复 + 文件管理执行/防连点 + MCP 数据库工具 — [Release](https://github.com/Xaaaa-bip/GodzillaSuper/releases/tag/3.1.7.1) · [jar](https://github.com/Xaaaa-bip/GodzillaSuper/releases/download/3.1.7.1/gsl5.jar)
+- **3.1.7**：C2 流量伪装容器链（PNG/PDF/GIF）+ MCP 免弹窗修复 + 报错弹窗布局修复 — [Release](https://github.com/Xaaaa-bip/GodzillaSuper/releases/tag/3.1.7) · [jar](https://github.com/Xaaaa-bip/GodzillaSuper/releases/download/3.1.7/gsl5.jar)
+- **3.1.6**：口字修复 + 超级混淆解析错误修复 + MCP 生成免弹窗（obfuscation 6 变体）+ 移除 RASP — [Release](https://github.com/Xaaaa-bip/GodzillaSuper/releases/tag/3.1.6) · [jar](https://github.com/Xaaaa-bip/GodzillaSuper/releases/download/3.1.6/gsl5.jar)
+- **3.1.5**：PHP 混淆乱码修复 + MCP 插件工具（`@McpTool` 10 个工具，全部内存加载）+ shell_info 补全— [Release](https://github.com/Xaaaa-bip/GodzillaSuper/releases/tag/3.1.5) · [jar](https://github.com/Xaaaa-bip/GodzillaSuper/releases/download/3.1.5/gsl5.jar)
+- **3.1.4**：检查更新 + 菜单优化 — [Release](https://github.com/Xaaaa-bip/GodzillaSuper/releases/tag/3.1.4) · [jar](https://github.com/Xaaaa-bip/GodzillaSuper/releases/download/3.1.4/gsl5.jar)
+- **3.1.3**：MCP Token 鉴权 + CLI 自动写配置 + Linux headless 修复 — [Release](https://github.com/Xaaaa-bip/GodzillaSuper/releases/tag/3.1.3) · [jar](https://github.com/Xaaaa-bip/GodzillaSuper/releases/download/3.1.3/gsl5.jar)
+- **3.1.2**：命令回显修复 + JNI 自动加载 — [Release](https://github.com/Xaaaa-bip/GodzillaSuper/releases/tag/3.1.2) · [jar](https://github.com/Xaaaa-bip/GodzillaSuper/releases/download/3.1.2/gsl5.jar)
+- **3.1.1**：PHP 免杀 0KB 修复 — [Release](https://github.com/Xaaaa-bip/GodzillaSuper/releases/tag/3.1.1) · [jar](https://github.com/Xaaaa-bip/GodzillaSuper/releases/download/3.1.1/gsl5.jar)
+- **3.1.0**：NetCore + 全局 MCP — [Release](https://github.com/Xaaaa-bip/GodzillaSuper/releases/tag/3.1.0) · [jar](https://github.com/Xaaaa-bip/GodzillaSuper/releases/download/3.1.0/gsl5.jar)
 
 ---
 
